@@ -29,6 +29,12 @@ const DEFAULTS = {
   pickup_enabled: '1',
   dine_in_enabled: '1', // los clientes pueden pedir para comer en el local
   pickup_address: 'Calle General Ángel Flores 14, Centro, 81200 Los Mochis, Sin.',
+  // Página de clientes: qué se puede hacer en el local (una por renglón) y redes sociales
+  activities: '🎲 Juegos de mesa\n📚 Leer\n💻 Trabajar\n🎨 Pintar',
+  business_hours: '',
+  social_instagram: '',
+  social_facebook: '',
+  social_tiktok: '',
   cash_enabled: '1',
   transfer_enabled: '1',
   card_enabled: '1', // tarjeta en sucursal (solo pedidos para recoger)
@@ -64,7 +70,8 @@ export const PRIVATE_KEYS = new Set(['session_secret', 'admin_password_hash', 'w
 export const PUBLIC_KEYS = [
   'business_name', 'tagline', 'whatsapp_number', 'currency', 'locale', 'estimated_time', 'pickup_estimated_time',
   'store_open', 'closed_message', 'delivery_enabled', 'delivery_flat_fee', 'free_delivery_over',
-  'delivery_mode', 'store_lat', 'store_lng', 'delivery_tiers', 'min_order', 'pickup_enabled', 'dine_in_enabled', 'pickup_address', 'cash_enabled', 'transfer_enabled', 'card_enabled', 'bank_info',
+  'delivery_mode', 'store_lat', 'store_lng', 'delivery_tiers', 'min_order', 'pickup_enabled', 'dine_in_enabled', 'pickup_address', 'cash_enabled',
+  'activities', 'business_hours', 'social_instagram', 'social_facebook', 'social_tiktok', 'transfer_enabled', 'card_enabled', 'bank_info',
 ];
 
 export const EDITABLE_KEYS = Object.keys(DEFAULTS).filter(

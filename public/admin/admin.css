@@ -290,3 +290,8 @@ select.recipe-unit { padding: 10px 6px; }
 .picker-opt.sel { font-weight: 700; }
 .picker-empty { padding: 10px; color: #888; font-size: .9rem; }
 .pur-item + .picker { max-width: 320px; margin-bottom: 8px; }
+
+/* Buscador fijo de Existencias */
+.inv-find { position: sticky; top: var(--sticky-top, 0px); z-index: 20; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 8px 0; background: var(--bg, #fffaf5); }
+.inv-find .input { flex: 1; min-width: 200px; font-size: 1rem; padding: 12px 14px; }

@@ -946,6 +946,18 @@ async function renderSettings() {
       ],
     },
     {
+      id: 'page', title: '🌱 Página de clientes', two: true,
+      desc: 'Se muestra al final del menú, en "Quédate un rato" y "Visítanos". La dirección es la de Entregas → Dirección para recoger.',
+      fields: [
+        { name: 'activities', label: 'Qué se puede hacer en el local', type: 'textarea', rows: 5,
+          hint: 'Una por renglón, con un emoji al inicio. Ej. 🎲 Juegos de mesa. Déjalo vacío para no mostrar la sección.' },
+        { name: 'business_hours', label: 'Horario', type: 'textarea', rows: 3, placeholder: 'Lunes a sábado 8:00 a 21:00 · Domingo 9:00 a 15:00' },
+        { name: 'social_instagram', label: 'Instagram', placeholder: '@macaibowls o el enlace' },
+        { name: 'social_facebook', label: 'Facebook', placeholder: 'Nombre de la página o el enlace' },
+        { name: 'social_tiktok', label: 'TikTok', placeholder: '@macaibowls o el enlace' },
+      ],
+    },
+    {
       id: 'payments', title: 'Métodos de pago',
       fields: [
         { name: 'cash_enabled', label: '💵 Efectivo', type: 'checkbox' },
@@ -1054,7 +1066,7 @@ async function renderSettings() {
 
   // Muestra solo la sección elegida en la barra de Ajustes
   const sec = sectionOf('settings');
-  const SEC_OF = { business: 'general', payments: 'general', notify: 'notify', integrations: 'api', 'pw-form': 'staff', 'waiter-form': 'staff' };
+  const SEC_OF = { business: 'general', page: 'general', payments: 'general', notify: 'notify', integrations: 'api', 'pw-form': 'staff', 'waiter-form': 'staff' };
   const SEC_TITLE = { general: 'Negocio y pagos', notify: 'Avisos al celular', staff: 'Meseros y acceso', api: 'Integraciones' };
   $('.view-head h2', view).textContent = SEC_TITLE[sec] || 'Ajustes';
   [...view.children].forEach((el) => {
@@ -1165,7 +1177,7 @@ async function renderInventory() {
       : '<span class="muted">Sin receta</span>';
   };
   const recipeRow = (key, name, sub = '') => `
-    <div class="list-row">
+    <div class="list-row" data-find="${esc(`${name} ${sub} ${recipeText(key).replace(/<[^>]*>/g, ' ')}`)}">
       <div class="grow"><div class="name">${esc(name)}${sub ? ` <span class="muted small">${esc(sub)}</span>` : ''}</div><div class="sub">${recipeText(key)}</div></div>
       <button class="btn btn-ghost btn-sm" data-recipe="${key}" data-recipe-name="${esc(name)}">Editar receta</button>
     </div>`;
@@ -1196,7 +1208,11 @@ async function renderInventory() {
 
   view.innerHTML = `
     <div class="view-head"><h2>Existencias</h2><button class="btn" data-new-item>+ Ingrediente</button></div>
-    <div class="stats">
+    ${items.length ? `<div class="inv-find">
+      <input class="input" type="search" placeholder="🔍 Buscar ingrediente o receta…" value="${esc(invSearch)}" data-inv-search aria-label="Buscar ingrediente o receta">
+      <span class="muted small" data-inv-found></span>
+    </div>` : ''}
+    <div class="stats" data-hide-on-search>
       <div class="stat ${refill.length ? 'warn' : ''}"><small>Por rellenar</small><strong>${refill.length}</strong></div>
       <div class="stat ${s.out ? 'bad' : ''}"><small>Agotados</small><strong>${s.out}</strong></div>
       <div class="stat"><small>Ingredientes</small><strong>${s.total}</strong></div>
@@ -1217,7 +1233,7 @@ async function renderInventory() {
       </div>
       <p class="hint">"Crear desde mi menú" agrega un ingrediente por cada topping, spread y fruta, con una porción de 20–40 g y existencia en 0. Después ajusta cantidades y captura lo que tienes con <strong>Conteo</strong>. Las bases y los vasos agrégalos a mano (cambian según el tamaño).</p>
     </div>` : `
-    <div class="panel inv-panel">
+    <div class="panel inv-panel" data-hide-on-search>
       <div class="panel-head">
         <div><h3>🛒 Por rellenar</h3><span class="muted small">${refill.length ? 'Lo más urgente primero.' : ''}${s.days_of_data ? ` Consumo calculado con ${s.days_of_data} ${s.days_of_data === 1 ? 'día' : 'días'} de ventas.` : ''}</span></div>
         ${refill.length ? `<div class="row-actions">
@@ -1236,8 +1252,7 @@ async function renderInventory() {
     </div>
 
     <div class="panel inv-panel">
-      <div class="panel-head"><h3>📦 Ingredientes</h3>
-        <input class="input inv-search" type="search" placeholder="🔍 Buscar ingrediente…" value="${esc(invSearch)}" data-inv-search></div>
+      <div class="panel-head"><h3>📦 Ingredientes</h3></div>
       <div data-inv-list>${items.map(itemRow).join('')}</div>
     </div>
 
@@ -1253,7 +1268,7 @@ async function renderInventory() {
         </details>`).join('')}
     </div>
 
-    <div class="panel inv-panel">
+    <div class="panel inv-panel" data-hide-on-search>
       <h3>⚙️ Opciones</h3>
       <label class="check-field"><input type="checkbox" data-inv-setting="inventory_alerts" ${settings.inventory_alerts === '1' ? 'checked' : ''}>
         <span>🔔 Avisarme al celular cuando un ingrediente baje de su mínimo <span class="muted small">(usa los canales de Ajustes → 🔔 Avisos)</span></span></label>
@@ -1263,7 +1278,7 @@ async function renderInventory() {
       ${items.length ? '<button class="btn btn-ghost btn-sm" data-seed style="margin-top:8px">✨ Agregar los toppings nuevos del menú</button>' : ''}
     </div>
 
-    <div class="panel inv-panel">
+    <div class="panel inv-panel" data-hide-on-search>
       <h3>🕑 Movimientos recientes</h3>
       ${data.movements.length ? `<div class="inv-moves">${data.movements.slice(0, 40).map((m) => {
         const it = byId.get(m.item_id);
@@ -1357,8 +1372,23 @@ async function renderInventory() {
   const applySearch = () => {
     invSearch = search.value.trim().toLowerCase();
     const q = fold(invSearch);
-    $$('[data-inv-list] .inv-row', view).forEach((r) => r.classList.toggle('hidden', !!q && !fold(r.dataset.search).includes(q)));
+    const hit = (t) => !q || fold(t).includes(q);
+    $$('[data-hide-on-search]', view).forEach((el) => { el.hidden = !!q; });
+    let nItems = 0;
+    $$('[data-inv-list] .inv-row', view).forEach((r) => { const ok = hit(r.dataset.search); r.classList.toggle('hidden', !ok); nItems += ok; });
+    // Recetas: por nombre del producto/opción o por ingrediente que usan
+    let nRecipes = 0;
+    $$('.inv-recipes', view).forEach((d) => {
+      let any = 0;
+      $$('[data-find]', d).forEach((r) => { const ok = hit(r.dataset.find); r.classList.toggle('hidden', !ok); any += ok; });
+      nRecipes += any;
+      d.hidden = !!q && !any;
+      if (q && any) d.open = true;
+    });
+    $('[data-inv-found]', view).textContent = q ? `${nItems} ${nItems === 1 ? 'ingrediente' : 'ingredientes'} · ${nRecipes} ${nRecipes === 1 ? 'receta' : 'recetas'}` : '';
   };
+  // El buscador se queda pegado justo debajo de la barra de arriba
+  view.style.setProperty('--sticky-top', `${$('.topbar')?.offsetHeight || 0}px`);
   search?.addEventListener('input', applySearch);
   if (search && invSearch) applySearch();
   $$('[data-inv-setting]', view).forEach((input) => input.addEventListener('change', async () => {

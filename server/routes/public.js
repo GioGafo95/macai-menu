@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getSettings, getCatalog, bySort, PUBLIC_KEYS } from '../data.js';
-import { buildOrder, createOrder, getOrderByToken, publicOrder, activeZones, formatOrderText, formatDriverText, isAvailable, byDistance, estimatedTimeFor } from '../orders.js';
+import { buildOrder, createOrder, getOrderByToken, publicOrder, activeZones, formatOrderText, formatDriverText, isAvailable, byDistance, estimatedTimeFor, listOrders } from '../orders.js';
 import { quoteDelivery, parsePoint } from '../distance.js';
 import { catalogWithStock } from '../inventory.js';
 import { notifyNewOrder } from '../notify.js';
@@ -49,7 +49,47 @@ export async function menuPayload() {
     for (const p of products) if (!categories.find((c) => c.id === p.category_id)) p.category_id = 0;
   }
 
-  return { settings, categories, products, groups, zones: activeZones(cat) };
+  return { settings, categories, products, groups, zones: activeZones(cat), popular: await popular(products, groups) };
+}
+
+/**
+ * Lo más pedido de los últimos 60 días: producto + sabor (la opción del grupo obligatorio de "elige 1").
+ * Se recalcula cada 10 minutos. Devuelve [{ product_id, option_id|null, count }].
+ */
+let popularCache = { at: 0, rows: [] };
+async function popular(products, groups) {
+  if (Date.now() - popularCache.at > 10 * 60_000) {
+    try {
+      const from = new Date(Date.now() - 60 * 86400_000).toISOString();
+      const { data: orders } = await listOrders({ from, limit: 500 });
+      const counts = new Map();
+      for (const o of orders) {
+        if (o.status === 'cancelado') continue;
+        for (const it of o.items || []) {
+          const k = `${it.product_id}|${(it.toppings || []).map((t) => t.id).join(',')}`;
+          counts.set(k, (counts.get(k) || 0) + (it.quantity || 1));
+        }
+      }
+      popularCache = { at: Date.now(), rows: [...counts].map(([k, n]) => [k.split('|'), n]) };
+    } catch (e) {
+      console.error('No se pudo calcular lo más pedido:', e.message);
+      popularCache = { at: Date.now(), rows: [] };
+    }
+  }
+  // Se agrupa por producto + sabor con el menú actual (solo lo que sigue disponible)
+  const out = new Map();
+  for (const [[pid, tops], n] of popularCache.rows) {
+    const p = products.find((x) => x.id === Number(pid));
+    if (!p) continue;
+    const ids = tops ? tops.split(',').map(Number) : [];
+    const flavorGroup = p.groups.map((g) => groups[g]).find((g) => g.min_select > 0 && g.max_select === 1);
+    const opt = flavorGroup ? ids.find((id) => flavorGroup.options.some((o) => o.id === id)) ?? null : null;
+    const k = `${p.id}|${opt}`;
+    const cur = out.get(k) || { product_id: p.id, option_id: opt, count: 0 };
+    cur.count += n;
+    out.set(k, cur);
+  }
+  return [...out.values()].sort((a, b) => b.count - a.count).slice(0, 6);
 }
 
 // Costo de envío según el punto que el cliente marca en el mapa

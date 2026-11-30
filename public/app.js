@@ -113,7 +113,126 @@ function renderHero() {
       </div>
       <svg class="hero3-wave" viewBox="0 0 400 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22C60 4 120 4 200 20s140 18 200 0v20H0z"/></svg>
     </div>`;
-  $$('[data-flavor]', box).forEach((b) => b.addEventListener('click', () => openProduct(productById(Number(b.dataset.flavor)), null, Number(b.dataset.opt))));
+  $$('[data-flavor]', box).forEach((b) => b.addEventListener('click', () => {
+    const o = flavors.find((x) => x.id === Number(b.dataset.opt));
+    if (o) openFlavor(o, star);
+  }));
+}
+
+/* ---------- Ficha de un sabor: ilustración e ingredientes (sin mandar a comprar) ---------- */
+const INGREDIENT_EMOJI = [
+  [/a[çc]a[ií]/, '🫐'], [/frutos rojos|frambuesa|zarzamora|berr|ar[aá]ndano/, '🍇'], [/pl[aá]tano|banana/, '🍌'],
+  [/fresa/, '🍓'], [/mango/, '🥭'], [/pi[ñn]a/, '🍍'], [/papaya/, '🧡'], [/pitahaya|kimbi/, '🐉'], [/kiwi/, '🥝'],
+  [/espinaca/, '🥬'], [/matcha/, '🍵'], [/cacao|cocoa|choco/, '🍫'], [/cacahuate|almendra|nuez|avellana/, '🥜'],
+  [/yogur|leche|crema/, '🥛'], [/miel|agave/, '🍯'], [/vainilla/, '🌼'], [/canela/, '🪵'], [/coco/, '🥥'],
+  [/aguacate/, '🥑'], [/d[aá]til/, '🌴'], [/avena|granola|amaranto|linaza|ch[ií]a|quinoa/, '🌾'],
+];
+const ingredientEmoji = (name) => INGREDIENT_EMOJI.find(([re]) => re.test(name.toLowerCase()))?.[1] || '🌱';
+const ingredientsOf = (text = '') => text.split(/,|\by\b/).map((t) => t.trim()).filter(Boolean).map((t) => t[0].toUpperCase() + t.slice(1));
+
+/** Ilustración de un producto pintada con los colores de un sabor. */
+const flavorArt = (p, o) => productArt({ ...p, name: `${o.name} ${p?.name || ''}`, description: o.description || '' }, p ? catName(p) : '');
+
+function openFlavor(o, product) {
+  const list = ingredientsOf(o.description);
+  const c = palette(`${o.name} ${o.description || ''}`, { base: '#6b2d5c' }).base;
+  openSheet(`
+    <div class="flavor-sheet" style="--c:${c}">
+      <button class="icon-btn sheet-close" data-close aria-label="Cerrar">×</button>
+      <div class="flavor-art">${flavorArt(product, o)}</div>
+      <div class="sheet-body">
+        <span class="flavor-kicker">Sabor de la casa</span>
+        <h2>${esc(o.name)}</h2>
+        ${list.length ? `<h4>Lo que lleva</h4>
+        <div class="ingredients">${list.map((t) => `<span class="ingredient"><b aria-hidden="true">${ingredientEmoji(t)}</b>${esc(t)}</span>`).join('')}</div>` : ''}
+        <p class="muted small">Lo preparamos al momento con fruta natural. Lo puedes pedir de base en los bowls${menu.products.some((p) => p.groups.some((g) => menu.groups[g]?.options.some((x) => x.name === o.name)) && /waffle/i.test(p.name)) ? ' o como nieve en el waffle' : ''}.</p>
+        ${product ? `<button class="btn btn-ghost btn-block" data-try>Probar en un ${esc(product.name)}</button>` : ''}
+      </div>
+    </div>`);
+  $('[data-try]')?.addEventListener('click', () => { closeSheet(); openProduct(product, null, o.id); });
+}
+
+/* ---------- Lo más pedido (o recomendaciones mientras no hay pedidos) ---------- */
+function suggestions() {
+  const opt = (p, id) => p && menu.groups && p.groups.map((g) => menu.groups[g]).flatMap((g) => g?.options || []).find((x) => x.id === id);
+  let rows = (menu.popular || []).map((r) => ({ p: productById(r.product_id), o: opt(productById(r.product_id), r.option_id) })).filter((r) => r.p);
+  const real = rows.length >= 3;
+  if (!real) {
+    // Recomendaciones: el destacado con sus primeros sabores y lo primero de cada otra categoría
+    const star = menu.products.find((x) => x.featured) || menu.products[0];
+    const fg = star && star.groups.map((g) => menu.groups[g]).find((g) => g && g.min_select > 0 && g.max_select === 1);
+    rows = [
+      ...(fg ? fg.options.slice(0, 3).map((o) => ({ p: star, o })) : star ? [{ p: star }] : []),
+      ...menu.categories.filter((c) => c.id !== star?.category_id).map((c) => ({ p: menu.products.find((p) => p.category_id === c.id) })).filter((r) => r.p),
+    ];
+  }
+  return { real, rows: rows.slice(0, 6) };
+}
+
+function popularHtml() {
+  const { real, rows } = suggestions();
+  if (rows.length < 2) return '';
+  return `
+    <section class="popular">
+      <h2 class="section-title plain">${real ? 'Lo más pedido' : 'Te recomendamos'}</h2>
+      <div class="pop-row">
+        ${rows.map((r, i) => `
+          <button class="pop" data-pop="${r.p.id}" data-pop-opt="${r.o?.id || ''}" aria-label="${esc(r.p.name)}${r.o ? ` ${esc(r.o.name)}` : ''}">
+            <div class="pop-art" style="--tint:${palette(`${r.o?.name || r.p.name} ${r.o?.description || r.p.description || ''}`).base}22">
+              ${r.p.image && !r.o ? `<img src="${esc(r.p.image)}" alt="" loading="lazy">` : r.o ? flavorArt(r.p, r.o) : productArt(r.p, catName(r.p))}
+              ${real ? `<span class="pop-rank">#${i + 1}</span>` : ''}
+            </div>
+            <strong>${esc(r.o ? r.o.name : r.p.name)}</strong>
+            <span class="muted small">${r.o ? esc(r.p.name) : esc(catName(r.p))}</span>
+            <span class="price">${shortPrice(r.p)}</span>
+          </button>`).join('')}
+      </div>
+    </section>`;
+}
+
+/* ---------- Actividades en el local y datos de contacto ---------- */
+const socialUrl = (v, base) => {
+  const t = (v || '').trim();
+  if (!t) return '';
+  if (/^https?:\/\//i.test(t)) return t;
+  return base + t.replace(/^@/, '').replace(/^.*\.com\//, '');
+};
+const ICONS = {
+  instagram: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="6.5" r="1.3" fill="currentColor"/></svg>',
+  facebook: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 8h3V4h-3c-2.8 0-4.5 1.8-4.5 4.6V11H7v4h2.5v7h4v-7h3l.5-4h-3.5V8.8c0-.5.3-.8.5-.8z"/></svg>',
+  tiktok: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.5 3c.4 2.3 1.9 3.8 4.2 4v3.4c-1.6 0-3-.5-4.2-1.3v6.4A5.6 5.6 0 1 1 11 9.9v3.5a2.2 2.2 0 1 0 2 2.2V3z"/></svg>',
+  whatsapp: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3 1 2.5c.1.2 1.7 2.6 4.1 3.6 1.5.7 2.1.7 2.9.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.4-.2z"/></svg>',
+};
+
+function aboutHtml() {
+  const acts = (S.activities || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const m = l.match(/^(\p{Extended_Pictographic}[\u{FE0F}\u{200D}\p{Extended_Pictographic}]*)\s*(.*)$/u);
+    return m ? [m[1], m[2]] : ['✨', l];
+  });
+  const socials = [
+    ['instagram', 'Instagram', socialUrl(S.social_instagram, 'https://instagram.com/')],
+    ['facebook', 'Facebook', socialUrl(S.social_facebook, 'https://facebook.com/')],
+    ['tiktok', 'TikTok', socialUrl(S.social_tiktok, 'https://www.tiktok.com/@')],
+    ['whatsapp', 'WhatsApp', S.whatsapp_number ? `https://wa.me/${S.whatsapp_number.replace(/\D/g, '')}` : ''],
+  ].filter((x) => x[2]);
+  const map = S.store_lat && S.store_lng
+    ? `https://www.google.com/maps/search/?api=1&query=${S.store_lat},${S.store_lng}`
+    : S.pickup_address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(S.pickup_address)}` : '';
+  return `
+    ${acts.length ? `<section class="hangout">
+      <h2 class="section-title plain">Quédate un rato</h2>
+      <p class="muted" style="margin:-4px 0 12px">Además de comer rico, en ${esc(S.business_name)} puedes:</p>
+      <div class="acts">${acts.map(([e, t]) => `<div class="act"><span aria-hidden="true">${e}</span>${esc(t)}</div>`).join('')}</div>
+    </section>` : ''}
+    <footer class="visit">
+      <h2>Visítanos</h2>
+      ${S.pickup_address ? `<p class="visit-line">📍 ${esc(S.pickup_address)}</p>` : ''}
+      ${S.business_hours ? `<p class="visit-line">🕑 ${esc(S.business_hours).replace(/\n/g, '<br>')}</p>` : ''}
+      ${map ? `<a class="btn btn-light visit-map" href="${map}" target="_blank" rel="noopener">🗺️ Cómo llegar</a>` : ''}
+      ${socials.length ? `<div class="socials">${socials.map(([k, label, url]) =>
+        `<a class="social s-${k}" href="${esc(url)}" target="_blank" rel="noopener" aria-label="${label}">${ICONS[k]}<span>${label}</span></a>`).join('')}</div>` : ''}
+      <p class="visit-copy">© ${new Date().getFullYear()} ${esc(S.business_name)}</p>
+    </footer>`;
 }
 
 function renderMenu() {
@@ -127,7 +246,7 @@ function renderMenu() {
   $('#cats').innerHTML = cats.map((c, i) =>
     `<button class="chip${i === 0 ? ' active' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('');
 
-  $('#menu').innerHTML = cats.map((c) => `
+  $('#menu').innerHTML = (STAFF ? '' : popularHtml()) + cats.map((c) => `
     <section>
       <h2 class="section-title" id="cat-${c.id}">${esc(c.name)}</h2>
       <div class="grid">
@@ -145,8 +264,10 @@ function renderMenu() {
             </div>
           </button>`).join('')}
       </div>
-    </section>`).join('');
+    </section>`).join('') + (STAFF ? '' : aboutHtml());
 
+  $$('#menu [data-pop]').forEach((el) => el.addEventListener('click', () =>
+    openProduct(productById(Number(el.dataset.pop)), null, Number(el.dataset.popOpt) || undefined)));
   $$('#menu [data-product]').forEach((el) => el.addEventListener('click', () => openProduct(productById(Number(el.dataset.product)))));
 
   $$('.chip').forEach((chip) => chip.addEventListener('click', () => {
