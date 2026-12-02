@@ -103,7 +103,7 @@ export function buildMacaiCatalog({ zones } = {}) {
   // product(chili, 'Chilibowl Chico', 'Base enchilada. Incluye 2 opciones entre toppings, chilitoppings, spreads y frutas.', 110, { sort: 1, groups: chiliGroups, included: 2 });
   // product(chili, 'Chilibowl Grande', 'Base enchilada. Incluye 3 opciones entre toppings, chilitoppings, spreads y frutas.', 150, { sort: 2, groups: chiliGroups, included: 3 });
 
-  product(waffles, 'Waffle', 'Waffle con 2 bolas de nieve del sabor que elijas. Incluye 3 opciones entre toppings, spreads y frutas.', 160,
+  product(waffles, 'Waffle', 'Waffle con 2 bolas de nieve del sabor que elijas. Incluye 3 opciones entre toppings, spreads y frutas.', 180,
     { sort: 1, groups: [nieve, toppings, spreads, frutas], included: 3 });
 
   SMOOTHIES.forEach(([n, price, d], i) => product(smoothies, n, d, price, { sort: i + 1, groups: [proteina] }));
@@ -146,7 +146,12 @@ function addProtein(cat) {
   }
 }
 
-const MIGRATION_FNS = { proteina: addProtein };
+/** Waffle sube de $160 a $180 (si ya le cambiaron el precio a mano, no se toca). */
+function waffle180(cat) {
+  for (const p of cat.products) if (norm(p.name) === 'waffle' && p.price === 160) p.price = 180;
+}
+
+const MIGRATION_FNS = { proteina: addProtein, waffle180 };
 const MIGRATIONS = Object.keys(MIGRATION_FNS);
 
 /** Cambios pendientes para un catálogo guardado. */
