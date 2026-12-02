@@ -69,7 +69,8 @@ export const toppingText = (t, m) => `${t.name}${t.n > 1 ? ` ×${t.n}` : ''}${t.
 export function applyIncluded(toppings, count, value) {
   for (const t of toppings) { t.list_price = t.price; t.included = false; }
   if (!(count > 0 && value > 0)) return toppings;
-  const order = toppings.map((t, i) => i).filter((i) => toppings[i].list_price > 0)
+  // Los extras (ej. proteína) siempre se cobran aparte: no usan las opciones incluidas
+  const order = toppings.map((t, i) => i).filter((i) => toppings[i].list_price > 0 && !toppings[i].extra)
     .sort((a, b) => toppings[b].list_price - toppings[a].list_price || a - b);
   for (const i of order.slice(0, count)) {
     const t = toppings[i];
@@ -130,7 +131,7 @@ export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
       if (g.max_select > 0 && total > g.max_select) {
         throw new HttpError(400, `"${p.name}": máximo ${g.max_select} en "${g.name}"`);
       }
-      for (const o of picked) for (let k = 0; k < times(o); k++) toppings.push({ id: o.id, name: o.name, price: o.price, group: g.name });
+      for (const o of picked) for (let k = 0; k < times(o); k++) toppings.push({ id: o.id, name: o.name, price: o.price, group: g.name, ...(g.extra ? { extra: true } : {}) });
     }
     if (selected.size) throw new HttpError(400, `Algunas opciones de "${p.name}" ya no están disponibles. Revisa tu carrito.`);
 
@@ -225,12 +226,26 @@ export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
   };
 }
 
-export async function createOrder(o) {
+/**
+ * Fecha de un pedido capturado después (pedidos pasados). Acepta fecha ISO.
+ * No se permiten fechas futuras (5 min de margen) ni de hace más de 2 años.
+ */
+export function parseOrderDate(v) {
+  if (v === undefined || v === null || v === '') return null;
+  const d = new Date(String(v));
+  if (Number.isNaN(d.getTime())) throw new HttpError(400, 'Fecha del pedido inválida');
+  if (d.getTime() > Date.now() + 5 * 60_000) throw new HttpError(400, 'La fecha del pedido no puede ser en el futuro');
+  if (d.getTime() < Date.now() - 2 * 365 * 86_400_000) throw new HttpError(400, 'La fecha del pedido es demasiado antigua');
+  return d.toISOString();
+}
+
+/** createdAt: fecha del pedido si se captura después (solo admin); si no, ahora. */
+export async function createOrder(o, { createdAt = null } = {}) {
   const now = nowIso();
   const order = {
     id: await store.nextId('orders'),
     token: crypto.randomBytes(9).toString('base64url'),
-    created_at: now,
+    created_at: createdAt || now,
     updated_at: now,
     status: 'nuevo',
     paid: false,
@@ -334,10 +349,12 @@ export async function listOrders(f = {}) {
   };
 }
 
-export async function updateOrder(id, { status, paid }) {
+/** created_at: solo desde el panel de admin (corregir la fecha de un pedido capturado después). */
+export async function updateOrder(id, { status, paid, created_at }) {
   const order = await store.getOrder(id);
   if (!order) throw new HttpError(404, 'Pedido no encontrado');
-  if (status === undefined && paid === undefined) throw new HttpError(400, 'Nada que actualizar (usa "status" y/o "paid")');
+  if (status === undefined && paid === undefined && created_at === undefined) throw new HttpError(400, 'Nada que actualizar (usa "status" y/o "paid")');
+  if (created_at !== undefined) order.created_at = parseOrderDate(created_at) || order.created_at;
   if (status !== undefined) {
     if (!STATUSES.includes(status)) throw new HttpError(400, `Estado inválido. Usa: ${STATUSES.join(', ')}`);
     // Cancelar regresa los ingredientes al inventario; reactivar un cancelado los vuelve a descontar.

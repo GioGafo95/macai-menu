@@ -337,7 +337,7 @@ function orderCard(o, flash) {
   <article class="order s-${o.status}${flash ? ' flash' : ''}" data-id="${o.id}">
     <div class="order-head">
       <h3>#${o.id}</h3>
-      <span class="muted small">${timeAgo(o.created_at)}</span>
+      <button class="link-date muted small" data-action="date" title="Cambiar fecha del pedido">${timeAgo(o.created_at)} ✏️</button>
       <span class="status-badge s-${o.status}">${STATUS[o.status]}</span>
     </div>
     <div class="order-body">
@@ -384,6 +384,30 @@ function orderCard(o, flash) {
   </article>`;
 }
 
+/** 'YYYY-MM-DDTHH:mm' en hora local (para <input type="datetime-local">). */
+const toLocalInput = (iso) => {
+  const d = new Date(iso);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+};
+
+/** Cambiar la fecha de un pedido (ej. uno pasado que se capturó hoy). */
+async function editOrderDate(id) {
+  const o = await A(`/orders/${id}`);
+  openForm({
+    title: `Fecha del pedido #${id}`,
+    fields: [{ name: 'created_at', label: 'Fecha y hora del pedido', type: 'datetime-local',
+      hint: 'Úsalo para pedidos pasados que capturaste después: se cuentan en las ventas de ese día.' }],
+    values: { created_at: toLocalInput(o.created_at) },
+    onSubmit: async (v) => {
+      if (!v.created_at) throw new Error('Elige la fecha y hora');
+      await patchOrder(id, { created_at: new Date(v.created_at).toISOString() });
+      toast(`Pedido #${id}: fecha actualizada`);
+      refreshOrders();
+    },
+  });
+}
+
 async function patchOrder(id, body) {
   const o = await A(`/orders/${id}`, { method: 'PATCH', body });
   const card = $(`.order[data-id="${id}"]`);
@@ -407,6 +431,7 @@ view.addEventListener('click', async (e) => {
   }
   const id = btn.closest('.order')?.dataset.id;
   if (!id) return;
+  if (btn.dataset.action === 'date') return editOrderDate(id);
   btn.disabled = true;
   try {
     if (btn.dataset.action === 'next') {
@@ -739,7 +764,8 @@ async function renderMenu() {
 function ruleText(g) {
   if (g.min_select > 0 && g.max_select === g.min_select) return `Obligatorio · elige ${g.min_select}`;
   if (g.min_select > 0) return `Obligatorio · mín. ${g.min_select}${g.max_select ? `, máx. ${g.max_select}` : ''}`;
-  return g.max_select ? `Opcional · hasta ${g.max_select}` : 'Opcional · sin límite';
+  const rule = g.max_select ? `Opcional · hasta ${g.max_select}` : 'Opcional · sin límite';
+  return g.extra ? `${rule} · se cobra aparte` : rule;
 }
 
 async function renderToppings() {
@@ -749,6 +775,8 @@ async function renderToppings() {
     { name: 'name', label: 'Nombre del grupo', placeholder: 'Ej. Toppings, Spreads, Frutas' },
     { name: 'min_select', label: 'Mínimo a elegir', type: 'number', step: '1', hint: '0 = opcional. 1 o más = obligatorio.' },
     { name: 'max_select', label: 'Máximo a elegir', type: 'number', step: '1', hint: '0 = sin límite. 1 = solo una opción.' },
+    { name: 'extra', label: 'Se cobra aparte (no cuenta en las opciones incluidas)', type: 'checkbox',
+      hint: 'Ej. proteína: siempre cobra su precio completo aunque el bowl incluya opciones.' },
     { name: 'sort', label: 'Orden', type: 'number', step: '1' },
   ];
   const toppingFields = [

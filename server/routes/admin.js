@@ -168,6 +168,7 @@ function applyGroupFields(g, b) {
   if (b.min_select !== undefined) g.min_select = Math.max(0, int(b.min_select));
   if (b.max_select !== undefined) g.max_select = Math.max(0, int(b.max_select));
   if (b.sort !== undefined) g.sort = int(b.sort);
+  if (b.extra !== undefined) g.extra = bool(b.extra);
   if (g.max_select > 0 && g.min_select > g.max_select) throw new HttpError(400, 'El mínimo no puede ser mayor que el máximo');
 }
 
@@ -316,7 +317,7 @@ r.get('/orders/:id', async (req, res) => res.json(withDriver(must(await getOrder
 
 r.patch('/orders/:id', async (req, res) => {
   const b = req.body || {};
-  const order = await updateOrder(idOf(req), { status: b.status, paid: b.paid === undefined ? undefined : bool(b.paid) });
+  const order = await updateOrder(idOf(req), { status: b.status, paid: b.paid === undefined ? undefined : bool(b.paid), created_at: b.created_at });
   await settle(notifyOrderUpdated(order), 'webhook');
   res.json(withDriver(order, await getSettings()));
 });

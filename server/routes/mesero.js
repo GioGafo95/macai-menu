@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { getSettings, getCatalog } from '../data.js';
 import { requireStaff, verifyPassword, verifyWaiterPassword, setWaiterCookie, clearWaiterCookie, setSessionCookie } from '../auth.js';
-import { buildOrder, createOrder, listOrders, updateOrder, getOrder, byDistance, ACTIVE_STATUSES } from '../orders.js';
+import { buildOrder, createOrder, parseOrderDate, listOrders, updateOrder, getOrder, byDistance, ACTIVE_STATUSES } from '../orders.js';
 import { quoteDelivery, parsePoint } from '../distance.js';
 import { notifyNewOrder, notifyOrderUpdated } from '../notify.js';
 import { HttpError, rateLimit, settle, str, baseUrlOf } from '../util.js';
@@ -55,8 +55,10 @@ r.post('/orders', async (req, res) => {
     const point = parsePoint(body.location);
     if (point) quote = { ...(await quoteDelivery(point, s)), ...point };
   }
-  const order = await createOrder(buildOrder(body, s, cat, { quote, staff: { name: body.taken_by } }));
-  await settle(notifyNewOrder(order, s.public_url || baseUrlOf(req)), 'notificación');
+  // Solo el admin puede capturar pedidos pasados con su fecha; esos no avisan como pedido nuevo
+  const createdAt = req.staffRole === 'admin' ? parseOrderDate(body.created_at) : null;
+  const order = await createOrder(buildOrder(body, s, cat, { quote, staff: { name: body.taken_by } }), { createdAt });
+  if (!createdAt) await settle(notifyNewOrder(order, s.public_url || baseUrlOf(req)), 'notificación');
   res.status(201).json(slim(order));
 });
 

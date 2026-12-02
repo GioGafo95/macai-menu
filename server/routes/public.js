@@ -25,7 +25,7 @@ export async function menuPayload() {
   const groups = {};
   for (const g of [...cat.groups].sort(bySort)) {
     groups[g.id] = {
-      id: g.id, name: g.name, min_select: g.min_select, max_select: g.max_select,
+      id: g.id, name: g.name, min_select: g.min_select, max_select: g.max_select, extra: !!g.extra,
       options: g.toppings.filter((t) => t.active).sort(bySort)
         .map(({ id, name, price, description }) => ({ id, name, price, description: description || '' })),
     };

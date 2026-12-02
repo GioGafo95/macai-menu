@@ -31,6 +31,10 @@ const BASES = [
   ['Matcha Lover', 0, 'Plátano, espinaca, matcha'],
   ['Kimbitahaya', 0, 'Pitahaya, piña, plátano, fresa'],
 ];
+// Extra que se cobra aparte (no cuenta en las opciones incluidas del bowl)
+const PROTEINA = ['Proteína', 35, 'Sabor vainilla · 100% natural'];
+const PROTEINA_GROUP = 'Agrega proteína';
+
 const CHILI_BASES = [['Chilipiña', 0], ['Chilifresa', 0], ['Chili mango', 0]];
 
 const SMOOTHIES = [
@@ -48,6 +52,7 @@ export function buildMacaiCatalog({ zones } = {}) {
   const cat = {
     categories: [], products: [], groups: [], zones: [],
     seq: { category: 0, product: 0, group: 0, topping: 0, zone: 0 },
+    migrations: [...MIGRATIONS],
   };
   const next = (k) => ++cat.seq[k];
 
@@ -56,9 +61,9 @@ export function buildMacaiCatalog({ zones } = {}) {
     cat.categories.push(c);
     return c.id;
   };
-  const group = (name, min, max, sort, items) => {
+  const group = (name, min, max, sort, items, extra = {}) => {
     const g = {
-      id: next('group'), name, min_select: min, max_select: max, sort,
+      id: next('group'), name, min_select: min, max_select: max, sort, ...extra,
       toppings: items.map(([n, price, description = ''], i) => ({
         id: next('topping'), name: n, price, description, active: true, sort: i + 1,
       })),
@@ -87,8 +92,9 @@ export function buildMacaiCatalog({ zones } = {}) {
   const frutas = group('Frutas', 0, 0, 5, FRUTAS);
   // const chiliToppings = group('Chilitoppings', 0, 0, 6, CHILITOPPINGS); // Chilibowls
   const nieve = group('Sabor de tu nieve (2 bolas)', 1, 1, 7, BASES);
+  const proteina = group(PROTEINA_GROUP, 0, 1, 8, [PROTEINA], { extra: true });
 
-  const bowlGroups = [base, toppings, spreads, frutas];
+  const bowlGroups = [base, toppings, spreads, frutas, proteina];
   product(bowls, 'Bowl Chico', 'Elige tu base. Incluye 2 opciones entre toppings, spreads y frutas.', 90, { sort: 1, groups: bowlGroups, included: 2 });
   product(bowls, 'Bowl Grande', 'Elige tu base. Incluye 3 opciones entre toppings, spreads y frutas.', 130, { featured: true, sort: 2, groups: bowlGroups, included: 3 });
 
@@ -100,7 +106,7 @@ export function buildMacaiCatalog({ zones } = {}) {
   product(waffles, 'Waffle', 'Waffle con 2 bolas de nieve del sabor que elijas. Incluye 3 opciones entre toppings, spreads y frutas.', 160,
     { sort: 1, groups: [nieve, toppings, spreads, frutas], included: 3 });
 
-  SMOOTHIES.forEach(([n, price, d], i) => product(smoothies, n, d, price, { sort: i + 1 }));
+  SMOOTHIES.forEach(([n, price, d], i) => product(smoothies, n, d, price, { sort: i + 1, groups: [proteina] }));
 
   if (zones?.length) {
     cat.zones = zones;
@@ -112,4 +118,44 @@ export function buildMacaiCatalog({ zones } = {}) {
     ];
   }
   return cat;
+}
+
+/* ---------------- Cambios al menú que ya está guardado (se aplican una sola vez) ---------------- */
+
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** Proteína (+$35, no cuenta en las incluidas) en los bowls y smoothies. */
+function addProtein(cat) {
+  const seq = (k) => { cat.seq ||= {}; cat.seq[k] = (cat.seq[k] || 0) + 1; return cat.seq[k]; };
+  let g = cat.groups.find((x) => norm(x.name) === norm(PROTEINA_GROUP));
+  if (!g) {
+    const [name, price, description] = PROTEINA;
+    g = {
+      id: seq('group'), name: PROTEINA_GROUP, min_select: 0, max_select: 1, extra: true,
+      sort: Math.max(0, ...cat.groups.map((x) => x.sort || 0)) + 1,
+      toppings: [{ id: seq('topping'), name, price, description, active: true, sort: 1 }],
+    };
+    cat.groups.push(g);
+  }
+  const catName = new Map(cat.categories.map((c) => [c.id, norm(c.name)]));
+  for (const p of cat.products) {
+    const where = `${catName.get(p.category_id) || ''} ${norm(p.name)}`;
+    if (!/bowl|smoothie/.test(where)) continue;
+    p.group_ids ||= [];
+    if (!p.group_ids.includes(g.id)) p.group_ids.push(g.id);
+  }
+}
+
+const MIGRATION_FNS = { proteina: addProtein };
+const MIGRATIONS = Object.keys(MIGRATION_FNS);
+
+/** Cambios pendientes para un catálogo guardado. */
+export const pendingMigrations = (cat) => MIGRATIONS.filter((m) => !(cat.migrations || []).includes(m));
+
+/** Aplica los cambios pendientes al catálogo (en memoria). */
+export function migrateCatalog(cat) {
+  for (const m of pendingMigrations(cat)) {
+    MIGRATION_FNS[m](cat);
+    (cat.migrations ||= []).push(m);
+  }
 }

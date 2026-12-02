@@ -166,6 +166,9 @@ export function init() {
         if (!(e instanceof ConflictError)) throw e;
       }
     }
+    // Cambios nuevos al menú (ej. la proteína): se aplican una sola vez sobre el menú guardado
+    const { pendingMigrations, migrateCatalog } = await import('./catalog.js');
+    if (pendingMigrations(await getCatalog()).length) await mutateCatalog(migrateCatalog);
   })().catch((e) => {
     initPromise = null;
     throw e;

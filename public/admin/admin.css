@@ -80,6 +80,8 @@ body.admin { background: var(--bg); }
 @keyframes flash { 50% { box-shadow: 0 0 0 4px rgba(231, 76, 60, .45); } }
 .order-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 8px; gap: 8px; }
 .order-head h3 { margin: 0; font-size: 1.15rem; }
+.link-date { background: none; border: 0; padding: 2px 4px; cursor: pointer; font: inherit; border-radius: 6px; }
+.link-date:hover { background: rgba(0, 0, 0, .06); }
 .order-body { padding: 0 14px 12px; font-size: .92rem; }
 .order-body .row { display: flex; gap: 8px; padding: 3px 0; }
 .order-body .row > span:first-child { width: 22px; flex-shrink: 0; text-align: center; }

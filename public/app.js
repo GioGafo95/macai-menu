@@ -10,10 +10,11 @@ const CUSTOMER_KEY = STAFF ? 'macai_mesero_prefs' : 'macai_customer';
 const LAST_ORDER_KEY = 'macai_last_order';
 const WAITER_KEY = 'macai_mesero_nombre';
 
+let staffAdmin = false;   // modo mesero abierto con la contraseña del admin: puede capturar pedidos pasados
 let menu = null;          // respuesta de /api/public/menu (o /api/mesero/menu)
 let S = {};               // ajustes públicos
 let cart = store.get(CART_KEY, []);
-const BLANK = { customer_name: '', customer_phone: '', address: '', address_ref: '', zone_id: '', location: null, fulfillment: '', payment_method: '', cash_amount: '', notes: '', table: '', paid: false };
+const BLANK = { customer_name: '', customer_phone: '', address: '', address_ref: '', zone_id: '', location: null, fulfillment: '', payment_method: '', cash_amount: '', notes: '', table: '', paid: false, order_date: '' };
 const checkout = Object.assign(
   { ...BLANK },
   store.get(CUSTOMER_KEY, {}),
@@ -413,7 +414,7 @@ function openProduct(p, editKey, preselect) {
         let inc = false;
         if (sel && !sel.included) text = `+${money(sel.charged)}`;
         if (sel?.included) { inc = true; text = sel.charged > 0 ? `Incluido +${money(sel.charged)}` : 'Incluido'; }
-        else if (!sel && pricing.left > 0) { inc = true; text = o.price > p.included_value ? `Incluido +${money(o.price - p.included_value)}` : 'Incluido'; }
+        else if (!sel && pricing.left > 0 && !g.extra) { inc = true; text = o.price > p.included_value ? `Incluido +${money(o.price - p.included_value)}` : 'Incluido'; }
         label.textContent = text;
         label.classList.toggle('inc', inc);
       });
@@ -515,15 +516,16 @@ function priceFor(p, selectedIds) {
   for (const id of selectedIds.map(Number)) times.set(id, (times.get(id) || 0) + 1);
   const opts = [];
   for (const gid of p.groups) {
+    const extra = !!menu.groups[gid]?.extra; // ej. proteína: siempre se cobra aparte
     for (const o of menu.groups[gid]?.options || []) {
-      for (let k = 0; k < (times.get(o.id) || 0); k++) opts.push({ ...o, charged: o.price, included: false });
+      for (let k = 0; k < (times.get(o.id) || 0); k++) opts.push({ ...o, extra, charged: o.price, included: false });
     }
   }
   const count = p.included_count || 0;
   const value = p.included_value || 0;
   let used = 0;
   if (count > 0 && value > 0) {
-    const order = opts.map((o, i) => i).filter((i) => opts[i].price > 0).sort((a, b) => opts[b].price - opts[a].price || a - b);
+    const order = opts.map((o, i) => i).filter((i) => opts[i].price > 0 && !opts[i].extra).sort((a, b) => opts[b].price - opts[a].price || a - b);
     for (const i of order.slice(0, count)) {
       opts[i].charged = Math.max(0, opts[i].price - value);
       opts[i].included = true;
@@ -743,6 +745,10 @@ function openCheckout() {
       </div>
       ${STAFF ? `<label class="option paid-option"><input type="checkbox" name="paid" ${checkout.paid ? 'checked' : ''}>
         <span class="opt-name">✅ Ya pagó<small>Márcalo si el cliente ya pagó en caja</small></span></label>` : ''}
+      ${STAFF && staffAdmin ? `<div class="field">
+        <label for="c-date">Fecha del pedido <span class="muted small">(solo si es un pedido pasado; vacío = ahora)</span></label>
+        <input class="input" id="c-date" name="order_date" type="datetime-local" max="${localNow()}" value="${esc(checkout.order_date || '')}">
+      </div>` : ''}
       <div data-cash class="field">
         <label for="c-cash">¿Con cuánto pagas? <span class="muted small">(opcional, para llevar cambio)</span></label>
         <input class="input" id="c-cash" name="cash_amount" type="number" inputmode="decimal" min="0" step="1" placeholder="Ej. 500" value="${esc(checkout.cash_amount)}">
@@ -966,6 +972,7 @@ function openCheckout() {
           notes: checkout.notes,
           ...(checkout.fulfillment === 'dine_in' ? { table: checkout.table } : {}),
           ...(STAFF ? { paid: !!checkout.paid, taken_by: store.get(WAITER_KEY, '') } : {}),
+          ...(STAFF && staffAdmin && checkout.order_date ? { created_at: new Date(checkout.order_date).toISOString() } : {}),
         },
       });
       if (STAFF) return staffSent(res);
@@ -992,6 +999,13 @@ function openCheckout() {
 }
 
 /* ============================== Modo mesero ============================== */
+
+/** Ahora en hora local, formato de <input type="datetime-local">. */
+function localNow() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
 
 function staffLogin() {
   $('#staff-bar')?.classList.add('hidden');
@@ -1025,6 +1039,7 @@ function staffLogin() {
 }
 
 function staffReady() {
+  api(`${API}/me`).then((r) => { staffAdmin = r.role === 'admin'; }).catch(() => {});
   document.title = `Mesero · ${S.business_name}`;
   $('#staff-bar').classList.remove('hidden');
   renderWaiterName();

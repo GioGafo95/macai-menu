@@ -75,7 +75,7 @@ export function productCosts(inv, cat) {
       const required = g.min_select > 0;
       if (required) {
         reqMin += st.min * g.min_select; reqAvg += st.avg * g.min_select; reqMax += st.max * g.min_select;
-      } else optional.push(...options.filter((o) => o.has_recipe));
+      } else if (!g.extra) optional.push(...options.filter((o) => o.has_recipe));
       const noRecipe = options.filter((o) => !o.has_recipe).length;
       if (noRecipe) warnings.push(`${noRecipe} de ${options.length} en "${g.name}" sin receta`);
       groups.push({ id: g.id, name: g.name, required, min_select: g.min_select, options, ...st });
