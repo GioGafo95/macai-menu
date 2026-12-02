@@ -1942,3 +1942,55 @@ function editRecipe(key, name, data, items, onSaved, fallback) {
     showLogin();
   }
 })();
+
+/* ============================ App instalable ============================ */
+
+// "Macaí Admin" se puede instalar en el celular o la compu (manifest + service worker en /admin/)
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' }).catch(() => {}));
+}
+
+const INSTALL_SNOOZE = 'macai_admin_install_snooze';
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const snoozed = () => Date.now() < Number(localStorage.getItem(INSTALL_SNOOZE) || 0);
+const snooze = () => localStorage.setItem(INSTALL_SNOOZE, String(Date.now() + 14 * 86400e3)); // vuelve a ofrecerse en 14 días
+let installEvent = null;
+
+// Chrome / Android / Edge: avisan con beforeinstallprompt
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installEvent = e;
+  if (!isStandalone() && !snoozed()) setTimeout(() => showInstallBanner(), 4000);
+});
+window.addEventListener('appinstalled', () => {
+  installEvent = null;
+  document.querySelector('.install-banner')?.remove();
+  toast('¡Macaí Admin quedó instalada!');
+});
+
+// iPhone / iPad (Safari): no hay aviso automático; se explica cómo agregarla a la pantalla de inicio
+const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (isIos && !isStandalone() && !snoozed()) setTimeout(() => showInstallBanner(true), 4000);
+
+function showInstallBanner(ios = false) {
+  if (document.querySelector('.install-banner') || (!ios && !installEvent)) return;
+  const el = document.createElement('div');
+  el.className = 'install-banner';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Instalar la app');
+  el.innerHTML = `<img src="/admin/icons/icon-192.png" alt="" width="44" height="44">
+    <div><b>Instala Macaí Admin</b><span>${ios
+      ? 'Toca <strong>Compartir</strong> ⬆️ y luego <strong>Agregar a inicio</strong>.'
+      : 'Ábrela desde tu pantalla de inicio, como una app.'}</span></div>
+    ${ios ? '' : '<button type="button" class="btn btn-sm" data-install>Instalar</button>'}
+    <button type="button" class="install-close" data-later aria-label="Ahora no">✕</button>`;
+  el.querySelector('[data-install]')?.addEventListener('click', async () => {
+    el.remove();
+    installEvent.prompt();
+    const { outcome } = await installEvent.userChoice.catch(() => ({}));
+    if (outcome !== 'accepted') snooze();
+    installEvent = null;
+  });
+  el.querySelector('[data-later]').addEventListener('click', () => { snooze(); el.remove(); });
+  document.body.appendChild(el);
+}

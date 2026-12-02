@@ -297,3 +297,15 @@ select.recipe-unit { padding: 10px 6px; }
 .inv-find { position: sticky; top: var(--sticky-top, 0px); z-index: 20; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   margin: 0 0 12px; padding: 8px 0; background: var(--bg, #fffaf5); }
 .inv-find .input { flex: 1; min-width: 200px; font-size: 1rem; padding: 12px 14px; }
+
+/* ---------- Aviso "Instalar Macaí Admin" ---------- */
+.install-banner { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 950;
+  width: min(520px, calc(100vw - 24px)); display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; align-items: center;
+  padding: 12px 14px; border-radius: 16px; background: #fff; color: #12304a; box-shadow: 0 14px 34px -10px rgba(18, 48, 74, .45);
+  animation: install-in .3s ease; }
+.install-banner img { border-radius: 11px; }
+.install-banner b { display: block; }
+.install-banner span { display: block; font-size: .85rem; opacity: .8; }
+.install-close { border: 0; background: none; color: inherit; opacity: .6; font-size: 1rem; cursor: pointer; padding: 6px; }
+@keyframes install-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+@media (prefers-reduced-motion: reduce) { .install-banner { animation: none; } }
