@@ -309,3 +309,9 @@ select.recipe-unit { padding: 10px 6px; }
 .install-close { border: 0; background: none; color: inherit; opacity: .6; font-size: 1rem; cursor: pointer; padding: 6px; }
 @keyframes install-in { from { opacity: 0; transform: translate(-50%, 12px); } }
 @media (prefers-reduced-motion: reduce) { .install-banner { animation: none; } }
+
+/* Recordatorio para activar notificaciones push */
+.push-nudge { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
+  padding: 10px 12px; border-radius: 14px; background: #fff1e3; border: 1px solid #ffd9b8; }
+.push-nudge-actions { display: flex; align-items: center; gap: 6px; }
+.push-nudge .icon-btn { width: 32px; height: 32px; box-shadow: none; background: transparent; }

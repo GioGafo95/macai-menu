@@ -282,6 +282,7 @@ function timeAgo(iso) {
 
 async function renderOrders() {
   view.innerHTML = `
+    <div id="push-nudge"></div>
     <div class="view-head">
       <h2>Pedidos</h2>
       <div class="filters">
@@ -298,6 +299,7 @@ async function renderOrders() {
     refreshOrders();
   }));
   await Promise.all([refreshOrders(), refreshStats()]);
+  pushNudge($('#push-nudge', view));
 }
 
 async function refreshStats() {
@@ -1064,6 +1066,7 @@ async function renderSettings() {
         <a class="btn btn-ghost btn-sm" href="/" target="_blank" rel="noopener">Abrir menú</a>
       </div>
     </div>
+    <div class="panel" id="push-panel"></div>
     ${defs.map(settingsPanel).join('')}
     <form class="panel" id="pw-form" novalidate>
       <h3>🔒 Seguridad</h3>
@@ -1091,10 +1094,11 @@ async function renderSettings() {
     </form>`;
 
   wireSettings(defs);
+  renderPushPanel($('#push-panel', view));
 
   // Muestra solo la sección elegida en la barra de Ajustes
   const sec = sectionOf('settings');
-  const SEC_OF = { business: 'general', page: 'general', payments: 'general', notify: 'notify', integrations: 'api', 'pw-form': 'staff', 'waiter-form': 'staff' };
+  const SEC_OF = { business: 'general', page: 'general', payments: 'general', notify: 'notify', 'push-panel': 'notify', integrations: 'api', 'pw-form': 'staff', 'waiter-form': 'staff' };
   const SEC_TITLE = { general: 'Negocio y pagos', notify: 'Avisos al celular', staff: 'Meseros y acceso', api: 'Integraciones' };
   $('.view-head h2', view).textContent = SEC_TITLE[sec] || 'Ajustes';
   [...view.children].forEach((el) => {
@@ -1931,6 +1935,100 @@ function editRecipe(key, name, data, items, onSaved, fallback) {
       err.textContent = ex.message;
       err.classList.remove('hidden');
     }
+  });
+}
+
+/* ========================= Notificaciones push ========================= */
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+async function currentPushSub() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration('/admin/');
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+const b64ToBytes = (b64) => Uint8Array.from(atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const bytesToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+const deviceLabel = () => {
+  const ua = navigator.userAgent;
+  const os = /iphone|ipad/i.test(ua) ? 'iPhone' : /android/i.test(ua) ? 'Android' : /mac/i.test(ua) ? 'Mac' : /windows/i.test(ua) ? 'Windows' : 'Navegador';
+  return `${os} · ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}`;
+};
+
+/** Pide permiso y registra este celular para recibir avisos de pedidos nuevos. */
+async function enablePush() {
+  if (Notification.permission === 'denied') throw new Error('Las notificaciones están bloqueadas para esta app. Actívalas en los ajustes del celular → Notificaciones.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('No diste permiso para notificaciones.');
+  await navigator.serviceWorker.register('/admin/sw.js', { scope: '/admin/' });
+  const reg = await navigator.serviceWorker.ready;
+  const { public_key: key } = await A('/push');
+  let sub = await reg.pushManager.getSubscription();
+  // Si cambió la llave del servidor, se vuelve a suscribir
+  if (sub?.options?.applicationServerKey && bytesToB64(sub.options.applicationServerKey) !== key) { await sub.unsubscribe(); sub = null; }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+  return A('/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON(), label: deviceLabel() } });
+}
+
+async function disablePush() {
+  const sub = await currentPushSub();
+  if (!sub) return;
+  await A('/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+  await sub.unsubscribe().catch(() => {});
+}
+
+/** Panel en Ajustes → Avisos al celular. */
+async function renderPushPanel(el) {
+  if (!el) return;
+  const head = '<h3>📲 Avisos en este celular</h3>';
+  if (!pushSupported()) {
+    el.innerHTML = `${head}<p class="muted">${isIos && !isStandalone()
+      ? 'En iPhone primero instala el panel: en Safari toca <strong>Compartir → Agregar a pantalla de inicio</strong>, ábrelo desde ese ícono y vuelve aquí.'
+      : 'Este navegador no permite notificaciones. Usa Chrome en Android o el panel instalado en tu iPhone.'}</p>`;
+    return;
+  }
+  let sub = null;
+  let devices = 0;
+  try { [sub, { devices }] = await Promise.all([currentPushSub(), A('/push')]); } catch { /* sin conexión */ }
+  const on = !!sub && Notification.permission === 'granted';
+  el.innerHTML = `${head}
+    <p class="muted" style="margin-top:0">Te suena el celular con cada pedido nuevo (número, total y qué pidieron), aunque tengas la app cerrada. Gratis y sin configurar nada más.</p>
+    <p class="small">${on ? '✅ Activados en este celular.' : Notification.permission === 'denied' ? '🚫 Bloqueados: actívalos en los ajustes del celular → Notificaciones → Macaí Admin.' : '⚪ Aún no activados en este celular.'}${devices ? ` <span class="muted">· ${devices} ${devices === 1 ? 'celular recibe' : 'celulares reciben'} avisos.</span>` : ''}</p>
+    ${isIos && !isStandalone() ? '<p class="hint">En iPhone solo funcionan con el panel instalado en la pantalla de inicio (Compartir → Agregar a pantalla de inicio).</p>' : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      ${on ? '<button class="btn btn-light" data-push-test>Enviar prueba</button><button class="btn btn-ghost" data-push-off>Desactivar aquí</button>'
+        : '<button class="btn" data-push-on>🔔 Activar avisos aquí</button>'}
+    </div>`;
+  const wire = (sel, fn) => {
+    const b = $(sel, el);
+    b?.addEventListener('click', async () => {
+      b.disabled = true;
+      try { await fn(); } catch (e) { toast(e.message, 5000); } finally { renderPushPanel(el); }
+    });
+  };
+  wire('[data-push-on]', async () => { await enablePush(); toast('✓ Avisos activados en este celular'); });
+  wire('[data-push-off]', async () => { await disablePush(); toast('Avisos desactivados en este celular'); });
+  wire('[data-push-test]', async () => {
+    const { results } = await A('/notify/test', { method: 'POST' });
+    const push = results.find((r) => r.ok && /push/i.test(r.channel));
+    toast(push ? '✓ Prueba enviada: te llega en unos segundos' : (results.find((r) => !r.ok)?.error || 'No se pudo enviar'), 5000);
+  });
+}
+
+/** Recordatorio en Pedidos para activar los avisos (si este celular aún no los tiene). */
+async function pushNudge(el) {
+  if (!el || !pushSupported() || Notification.permission === 'denied' || store.get('push_nudge_off', false)) return;
+  if (await currentPushSub()) return;
+  el.innerHTML = `<div class="push-nudge">
+    <span>🔔 <strong>Activa los avisos</strong> para que te suene el celular con cada pedido nuevo.</span>
+    <span class="push-nudge-actions"><button class="btn btn-sm" data-nudge-on>Activar</button><button class="icon-btn" data-nudge-x aria-label="Ocultar">×</button></span>
+  </div>`;
+  $('[data-nudge-x]', el).addEventListener('click', () => { store.set('push_nudge_off', true); el.innerHTML = ''; });
+  $('[data-nudge-on]', el).addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try { await enablePush(); el.innerHTML = ''; toast('✓ Avisos activados en este celular'); } catch (ex) { e.target.disabled = false; toast(ex.message, 5000); }
   });
 }
 

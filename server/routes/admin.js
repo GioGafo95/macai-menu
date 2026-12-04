@@ -7,9 +7,10 @@ import {
 import { requireAdmin, verifyPassword, setSessionCookie, clearSessionCookie, changePassword, setWaiterPassword } from '../auth.js';
 import { listOrders, updateOrder, getOrder, salesSummary, formatDriverText, STATUSES, ACTIVE_STATUSES } from '../orders.js';
 import { notifyOrderUpdated, sendTest } from '../notify.js';
+import { publicKey, subscribe, unsubscribe, subscriptionCount } from '../push.js';
 import { parseTiers } from '../distance.js';
 import inventoryRoutes from './inventory.js';
-import { HttpError, reqStr, str, int, num, bool, parseDate, rateLimit, isSafeImageUrl, settle } from '../util.js';
+import { HttpError, reqStr, str, int, num, bool, parseDate, rateLimit, isSafeImageUrl, settle, baseUrlOf } from '../util.js';
 
 const r = Router();
 const idOf = (req) => Number(req.params.id) || 0;
@@ -379,6 +380,21 @@ r.post('/password', async (req, res) => {
 r.post('/waiter-password', async (req, res) => {
   await setWaiterPassword(str(req.body?.password, 200));
   res.json(publicView(await getSettings()));
+});
+
+/* ---------------- Notificaciones push (app del panel) ---------------- */
+r.get('/push', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ public_key: await publicKey(), devices: await subscriptionCount() });
+});
+r.post('/push/subscribe', async (req, res) => {
+  const b = req.body || {};
+  await subscribe(b.subscription, { label: b.label, subject: `${baseUrlOf(req)}/admin/` });
+  res.json({ ok: true, devices: await subscriptionCount() });
+});
+r.post('/push/unsubscribe', async (req, res) => {
+  await unsubscribe(String(req.body?.endpoint || ''));
+  res.json({ ok: true, devices: await subscriptionCount() });
 });
 
 r.post('/notify/test', async (req, res) => {

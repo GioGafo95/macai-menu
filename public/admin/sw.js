@@ -3,7 +3,7 @@
 //   se guarda una copia y, sin conexión, se usa esa copia.
 // - Sin conexión y sin copia: aviso "Sin conexión".
 // - La API (/api/…) y las fotos subidas (/uploads/…) nunca se guardan aquí: son pedidos y datos en vivo.
-const CACHE = 'macai-admin-v1';
+const CACHE = 'macai-admin-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/admin/', '/admin/icons/icon-192.png'])).catch(() => {}));
@@ -42,5 +42,36 @@ self.addEventListener('fetch', (e) => {
       if (req.mode === 'navigate') return new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
       return Response.error();
     }
+  })());
+});
+
+// Notificaciones push: pedidos nuevos (y avisos de inventario) aunque la app esté cerrada
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data?.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Macaí Admin', {
+    body: d.body || '',
+    tag: d.tag || undefined,
+    renotify: !!d.tag,
+    icon: '/admin/icons/icon-192.png',
+    badge: '/admin/icons/icon-192.png',
+    vibrate: [200, 100, 200],
+    data: { url: d.url || '/admin/' },
+  }));
+});
+
+// Al tocar la notificación: abre el panel (o enfoca el que ya está abierto) en los pedidos
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || '/admin/', self.location.origin).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const win = wins.find((w) => new URL(w.url).pathname.startsWith('/admin'));
+    if (win) {
+      await win.focus();
+      if ('navigate' in win) await win.navigate(url).catch(() => {});
+      return;
+    }
+    await self.clients.openWindow(url);
   })());
 });

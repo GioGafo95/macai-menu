@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getSettings } from './data.js';
 import { formatOrderText, STATUS_LABELS } from './orders.js';
 import { money } from './util.js';
+import { sendPush } from './push.js';
 
 const TIMEOUT = 10_000;
 
@@ -116,9 +117,23 @@ export async function notifyNewOrder(order, baseUrl) {
   const voice = `Nuevo pedido número ${order.id} de ${order.customer.name}, por ${money(order.total, s)}. Revisa el panel.`;
   const tasks = channelsFor(s, text, voice);
   if (s.webhook_url) tasks.push(() => sendWebhook('order.created', order, s));
-  const results = await runAll(tasks);
+  tasks.push(() => sendPush(orderPush(order, s)));
+  const results = (await runAll(tasks)).filter((r) => !r.ok || r.channel);
   for (const r of results) if (!r.ok) console.error(`[notificación] pedido #${order.id}: ${r.error}`);
   return results;
+}
+
+/** Notificación push de un pedido nuevo: corta, para la pantalla de bloqueo. */
+function orderPush(order, s) {
+  const how = order.fulfillment === 'dine_in' ? `🍽️ ${order.table ? `Mesa ${order.table}` : 'Comer aquí'}`
+    : order.fulfillment === 'delivery' ? '🛵 A domicilio' : '🥡 Para llevar';
+  const items = (order.items || []).map((i) => `${i.quantity}× ${i.name}`).join(', ');
+  return {
+    title: `🛎️ Pedido #${order.id} · ${money(order.total, s)}`,
+    body: `${order.customer?.name || ''} · ${how}${order.taken_by ? ` · tomó ${order.taken_by}` : ''}\n${items}`.trim(),
+    url: `/admin/#orders`,
+    tag: `order-${order.id}`,
+  };
 }
 
 export async function notifyOrderUpdated(order) {
@@ -138,8 +153,10 @@ export async function sendTest() {
   if (s.webhook_url) {
     tasks.push(() => sendWebhook('test', { message: text, status_labels: STATUS_LABELS }, s));
   }
-  if (!tasks.length) return [{ ok: false, error: 'No hay ningún canal configurado todavía.' }];
-  return runAll(tasks);
+  tasks.push(() => sendPush({ title: `✅ ${s.business_name}`, body: 'Prueba de notificación: así te llegarán los pedidos nuevos.', url: '/admin/#orders', tag: 'test' }));
+  // sendPush devuelve null si ningún celular tiene activados los avisos: no cuenta como canal
+  const results = (await runAll(tasks)).filter((r) => !r.ok || r.channel);
+  return results.length ? results : [{ ok: false, error: 'No hay ningún canal configurado todavía.' }];
 }
 
 /** Aviso de inventario bajo (sin llamada telefónica: solo mensajes). */
@@ -151,7 +168,10 @@ export async function notifyLowStock(items) {
     ? `🔴 ${i.name}: AGOTADO`
     : `🟠 ${i.name}: quedan ${fmt(i.stock)} ${i.unit} (mínimo ${fmt(i.min_stock)} ${i.unit})`);
   const text = [`📦 Inventario por rellenar · ${s.business_name || ''}`.trim(), '', ...lines, '', 'Revisa el panel → Inventario.'].join('\n');
-  const results = await runAll(channelsFor({ ...s, notify_twilio_call: '0' }, text, ''));
+  const results = (await runAll([
+    ...channelsFor({ ...s, notify_twilio_call: '0' }, text, ''),
+    () => sendPush({ title: '📦 Inventario por rellenar', body: lines.join('\n'), url: '/admin/#inventory/stock', tag: 'stock' }),
+  ])).filter((r) => !r.ok || r.channel);
   for (const r of results) if (!r.ok) console.error(`[inventario] ${r.error}`);
   return results;
 }
