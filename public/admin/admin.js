@@ -1213,9 +1213,9 @@ async function renderInventory() {
   const itemRow = (i) => {
     const pct = i.par > 0 ? Math.max(0, Math.min(100, (i.stock / i.par) * 100)) : i.stock > 0 ? 100 : 0;
     return `
-    <div class="inv-row s-${i.status}${i.active === false ? ' inactive' : ''}" data-search="${esc(i.name.toLowerCase())} ${esc((i.supplier || '').toLowerCase())}">
+    <div class="inv-row s-${i.status}${i.active === false ? ' inactive' : ''}" data-search="${esc(i.name.toLowerCase())} ${esc((i.supplier || '').toLowerCase())}${i.disposable ? ' desechable' : ''}">
       <div class="inv-main">
-        <div class="inv-name"><strong>${esc(i.name)}</strong> <span class="inv-chip s-${i.status}">${INV_STATUS[i.status]}</span></div>
+        <div class="inv-name"><strong>${esc(i.name)}</strong> <span class="inv-chip s-${i.status}">${INV_STATUS[i.status]}</span>${i.disposable ? ' <span class="inv-chip" title="No se descuenta en pedidos para comer aquí">🥡 Desechable</span>' : ''}</div>
         <div class="inv-bar" title="${fmtQty(i.stock, i.unit)} de ${fmtQty(i.par, i.unit)} ideales"><span style="width:${pct}%"></span>${i.par > 0 && i.min_stock > 0 ? `<i style="left:${Math.min(100, (i.min_stock / i.par) * 100)}%"></i>` : ''}</div>
         <div class="sub">
           <strong>${fmtQty(i.stock, i.unit)}</strong>${i.min_stock ? ` · avisa en ${fmtQty(i.min_stock, i.unit)}` : ''}
@@ -1329,6 +1329,8 @@ async function renderInventory() {
     { name: 'par', label: 'Cantidad ideal al rellenar', type: 'number', step: 'any', hint: 'Lo que te gusta tener lleno. Se usa para sugerir cuánto comprar.' },
     { name: 'cost', label: 'Costo por unidad (opcional)', type: 'number', step: 'any', hint: `Cuánto te cuesta 1 ${unit}. Se calcula solo si capturas el costo total al registrar una compra.` },
     { name: 'supplier', label: 'Proveedor (opcional)', placeholder: 'Ej. Costco, Central de abastos' },
+    { name: 'disposable', label: '🥡 Es desechable (vaso, tapa, bowl para llevar, cuchara, bolsa…)', type: 'checkbox',
+      hint: 'En pedidos para comer aquí no se descuenta, porque se usan platos y vasos del local.' },
     ...(isNew ? [] : [{ name: 'active', label: 'Activo', type: 'checkbox' }]),
   ];
   const editItem = (i) => openForm({

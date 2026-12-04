@@ -67,11 +67,20 @@ const isLow = (i) => i.min_stock > 0 && i.stock <= i.min_stock;
 
 /* ----------------------------- Pedidos ----------------------------- */
 
-/** Ingredientes que consume un pedido: Map(item_id → cantidad). */
+/**
+ * Ingredientes que consume un pedido: Map(item_id → cantidad).
+ * Para comer en el local se sirve en platos y vasos del local: los desechables no se descuentan.
+ */
 export function orderNeeds(order, inv) {
   const need = new Map();
+  const skip = order.fulfillment === 'dine_in'
+    ? new Set(inv.items.filter((i) => i.disposable).map((i) => i.id))
+    : null;
   const add = (lines, times) => {
-    for (const line of lines || []) need.set(line.item_id, (need.get(line.item_id) || 0) + line.qty * times);
+    for (const line of lines || []) {
+      if (skip?.has(line.item_id)) continue;
+      need.set(line.item_id, (need.get(line.item_id) || 0) + line.qty * times);
+    }
   };
   for (const it of order.items || []) {
     add(inv.recipes[`p${it.product_id}`], it.quantity);
@@ -210,6 +219,8 @@ export function cleanItem(b, current = {}) {
     cost: b.cost === undefined || b.cost === '' ? current.cost ?? 0 : Math.round(Math.max(0, Number(b.cost) || 0) * 10000) / 10000,
     supplier: String(b.supplier ?? current.supplier ?? '').trim().slice(0, 80),
     active: b.active === undefined ? current.active ?? true : !!b.active,
+    // Desechable (vasos, tapas, bowls para llevar, cucharas…): no se descuenta en pedidos para comer aquí
+    disposable: b.disposable === undefined ? current.disposable ?? false : !!b.disposable,
     sort: b.sort === undefined ? current.sort ?? 0 : Math.floor(Number(b.sort) || 0),
   };
 }

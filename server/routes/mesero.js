@@ -62,9 +62,17 @@ r.post('/orders', async (req, res) => {
   res.status(201).json(slim(order));
 });
 
-/** Pedidos activos (para que el mesero vea si ya están listos). */
+/**
+ * Pedidos para el mesero: en curso (por defecto), los de hoy (?view=today&from=…) o los últimos 100 (?view=all).
+ * Incluye los de la página de clientes y los del panel, no solo los que tomó el mesero.
+ */
 r.get('/orders', async (req, res) => {
-  const { data } = await listOrders({ statuses: ACTIVE_STATUSES, sort: 'asc', limit: 200 });
+  res.set('Cache-Control', 'no-store');
+  const view = req.query.view;
+  const from = typeof req.query.from === 'string' && !Number.isNaN(Date.parse(req.query.from)) ? new Date(req.query.from).toISOString() : undefined;
+  const { data } = view === 'today' ? await listOrders({ from, limit: 300 })
+    : view === 'all' ? await listOrders({ limit: 100 })
+    : await listOrders({ statuses: ACTIVE_STATUSES, sort: 'asc', limit: 200 });
   res.json(data.map(slim));
 });
 

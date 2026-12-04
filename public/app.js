@@ -1090,35 +1090,49 @@ function staffSent(res) {
 }
 
 let ordersTimer = null;
+let staffView = store.get('staff_order_view', 'active');
+const STAFF_VIEWS = [['active', 'En curso'], ['today', 'Hoy'], ['all', 'Todos']];
+const orderTime = (iso) => {
+  const d = new Date(iso);
+  const today = d.toDateString() === new Date().toDateString();
+  return today ? d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
 async function openStaffOrders() {
   clearTimeout(ordersTimer);
   let list;
   try {
-    list = await api(`${API}/orders`);
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const q = staffView === 'today' ? `?view=today&from=${encodeURIComponent(start.toISOString())}` : staffView === 'all' ? '?view=all' : '';
+    list = await api(`${API}/orders${q}`);
   } catch (e) {
     if (e.status === 401) { closeSheet(); return staffLogin(); }
     return toast(e.message, 4000);
   }
   const sheet = openSheet(`
-    <div class="sheet-title"><h2>Pedidos en curso</h2><button class="icon-btn" data-close aria-label="Cerrar">×</button></div>
+    <div class="sheet-title"><h2>Pedidos</h2><button class="icon-btn" data-close aria-label="Cerrar">×</button></div>
     <div class="sheet-body">
+      <div class="staff-views">${STAFF_VIEWS.map(([k, l]) => `<button class="chip${staffView === k ? ' active' : ''}" data-sview="${k}">${l}</button>`).join('')}</div>
+      ${staffView !== 'active' && list.length ? `<p class="muted small staff-sum">${list.filter((o) => o.status !== 'cancelado').length} pedidos · ${money(list.filter((o) => o.status !== 'cancelado').reduce((a, o) => a + o.total, 0))}</p>` : ''}
       ${list.length ? list.map((o) => `
         <div class="staff-order s-${o.status}">
           <div class="staff-order-head">
             <strong>#${o.id}</strong>
+            <span class="muted small">${orderTime(o.created_at)}</span>
             <span>${o.fulfillment === 'dine_in' ? `🍽️ Mesa ${esc(o.table)}` : o.fulfillment === 'pickup' ? '🥡 Para llevar' : '🛵 Domicilio'}</span>
             <span class="status-pill s-${o.status}">${esc(o.status_label)}</span>
           </div>
           <div class="muted small">${esc(o.customer_name)}${o.taken_by ? ` · tomó ${esc(o.taken_by)}` : ''} · ${money(o.total)} ${o.paid ? '· ✅ pagado' : '· sin pagar'}</div>
           <div class="small">${o.items.map((i) => `${i.quantity}× ${esc(i.name)}`).join(', ')}</div>
           ${o.status === 'listo' && o.fulfillment !== 'delivery' ? `<button class="btn btn-sm" data-delivered="${o.id}">📦 Ya lo entregué</button>` : ''}
-        </div>`).join('') : '<div class="empty"><div class="big">😌</div><p>No hay pedidos en curso.</p></div>'}
+        </div>`).join('') : `<div class="empty"><div class="big">${staffView === 'active' ? '😌' : '📭'}</div><p>${staffView === 'active' ? 'No hay pedidos en curso.' : staffView === 'today' ? 'Aún no hay pedidos hoy.' : 'Aún no hay pedidos.'}</p></div>`}
     </div>
     <div class="sheet-foot"><button class="btn btn-light btn-lg btn-block" data-refresh>↻ Actualizar</button></div>`, () => clearTimeout(ordersTimer));
   sheet.addEventListener('click', async (e) => {
     const t = e.target.closest('button');
     if (!t) return;
     if ('refresh' in t.dataset) openStaffOrders();
+    if (t.dataset.sview) { staffView = t.dataset.sview; store.set('staff_order_view', staffView); openStaffOrders(); }
     if (t.dataset.delivered) {
       t.disabled = true;
       try {

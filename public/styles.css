@@ -348,7 +348,7 @@ textarea.input { resize: vertical; min-height: 70px; }
 .staff-order { background: var(--card); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; box-shadow: var(--shadow); display: grid; gap: 4px; }
 .staff-order.s-listo { outline: 2px solid #34c77b; }
 .staff-order-head { display: flex; align-items: center; gap: 10px; }
-.staff-order-head span:nth-child(2) { flex: 1; font-weight: 700; }
+.staff-order-head span:nth-child(3) { flex: 1; font-weight: 700; }
 .staff-order .btn { justify-self: start; margin-top: 6px; }
 .status-pill { font-size: .75rem; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: var(--orange-soft); color: var(--orange-strong); }
 .status-pill.s-preparando { background: #fff3c4; color: #8a6200; }
@@ -488,3 +488,10 @@ textarea.input { resize: vertical; min-height: 70px; }
 .social svg { width: 20px; height: 20px; }
 .social:hover { background: rgba(255,255,255,.18); }
 .visit-copy { margin: 16px 0 0; font-size: .8rem; opacity: .6; }
+
+/* Modo mesero: pestañas de pedidos */
+.staff-views { display: flex; gap: 6px; margin-bottom: 10px; }
+.staff-sum { margin: 0 0 10px; }
+.staff-order.s-entregado, .staff-order.s-cancelado { opacity: .72; box-shadow: none; border: 1px solid var(--line); }
+.status-pill.s-entregado { background: #eef1f4; color: var(--muted); }
+.status-pill.s-cancelado { background: #fde8e6; color: var(--danger); }
