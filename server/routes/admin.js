@@ -8,6 +8,8 @@ import { requireAdmin, verifyPassword, setSessionCookie, clearSessionCookie, cha
 import { listOrders, updateOrder, getOrder, salesSummary, formatDriverText, STATUSES, ACTIVE_STATUSES } from '../orders.js';
 import { notifyOrderUpdated, sendTest } from '../notify.js';
 import { publicKey, subscribe, unsubscribe, subscriptionCount } from '../push.js';
+import { PROMO_THEMES, isPromoLive } from '../promos.js';
+import { todayLocal } from '../purchases.js';
 import { parseTiers } from '../distance.js';
 import inventoryRoutes from './inventory.js';
 import { HttpError, reqStr, str, int, num, bool, parseDate, rateLimit, isSafeImageUrl, settle, baseUrlOf } from '../util.js';
@@ -138,6 +140,81 @@ r.delete('/products/:id', async (req, res) => {
   await mutateCatalog((cat) => {
     must(find(cat.products, idOf(req)), 'Producto');
     cat.products = cat.products.filter((p) => p.id !== idOf(req));
+  });
+  res.json({ ok: true });
+});
+
+/* ------------------------------- Promociones ------------------------------- */
+
+const ymd = (v) => {
+  const t = str(v, 10);
+  if (!t) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t) || Number.isNaN(Date.parse(t))) throw new HttpError(400, 'Fecha inválida (usa AAAA-MM-DD)');
+  return t;
+};
+const optMoney = (v, what) => (v === undefined || v === null || v === '' ? null : num(v, what));
+
+function applyPromoFields(cat, p, b) {
+  const has = (k) => b[k] !== undefined;
+  if (has('title')) p.title = reqStr(b.title, 'El título', 60);
+  if (has('description')) p.description = str(b.description, 200);
+  if (has('price')) p.price = optMoney(b.price, 'El precio');
+  if (has('old_price')) p.old_price = optMoney(b.old_price, 'El precio anterior');
+  if (has('badge')) p.badge = str(b.badge, 24);
+  if (has('theme')) p.theme = PROMO_THEMES.includes(b.theme) ? b.theme : 'naranja';
+  if (has('image')) {
+    const image = str(b.image, 500) || null;
+    if (!isSafeImageUrl(image)) throw new HttpError(400, 'La imagen debe ser un archivo subido o una URL https://');
+    p.image = image;
+  }
+  if (has('product_id')) {
+    const pid = b.product_id === null || b.product_id === '' ? null : int(b.product_id) || null;
+    if (pid && !find(cat.products, pid)) throw new HttpError(400, 'El producto no existe');
+    p.product_id = pid;
+  }
+  if (Array.isArray(b.days)) p.days = [...new Set(b.days.map(Number))].filter((d) => d >= 0 && d <= 6).sort();
+  if (has('starts')) p.starts = ymd(b.starts);
+  if (has('ends')) p.ends = ymd(b.ends);
+  if (p.starts && p.ends && p.ends < p.starts) throw new HttpError(400, 'La fecha de fin es antes que la de inicio');
+  if (has('active')) p.active = bool(b.active);
+  if (has('sort')) p.sort = int(b.sort);
+}
+
+r.get('/promos', async (req, res) => {
+  const cat = await getCatalog();
+  const today = todayLocal();
+  res.json((cat.promos || []).sort(bySort).map((p) => ({ ...p, live: isPromoLive(p, today) })));
+});
+
+r.post('/promos', async (req, res) => {
+  const b = req.body || {};
+  reqStr(b.title, 'El título', 60);
+  const p = await mutateCatalog((cat) => {
+    cat.promos ||= [];
+    const row = {
+      id: nextSeq(cat, 'promo'), title: '', description: '', price: null, old_price: null, badge: 'Promo',
+      theme: 'naranja', image: null, product_id: null, days: [], starts: '', ends: '', active: true, sort: cat.promos.length + 1,
+    };
+    applyPromoFields(cat, row, b);
+    cat.promos.push(row);
+    return row;
+  });
+  res.status(201).json(p);
+});
+
+r.put('/promos/:id', async (req, res) => {
+  const p = await mutateCatalog((cat) => {
+    const row = must(find(cat.promos || [], idOf(req)), 'Promoción');
+    applyPromoFields(cat, row, req.body || {});
+    return row;
+  });
+  res.json(p);
+});
+
+r.delete('/promos/:id', async (req, res) => {
+  await mutateCatalog((cat) => {
+    must(find(cat.promos || [], idOf(req)), 'Promoción');
+    cat.promos = cat.promos.filter((p) => p.id !== idOf(req));
   });
   res.json({ ok: true });
 });

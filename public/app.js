@@ -67,6 +67,7 @@ async function init() {
 
   sanitizeCart();
   renderHero();
+  renderPromos();
   renderMenu();
   renderCartBar();
 }
@@ -119,6 +120,52 @@ function renderHero() {
     if (o) openFlavor(o, star);
   }));
 }
+
+/* ---------- Promociones (se configuran en el panel → Menú → Promos) ---------- */
+const WD = ['domingos', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados'];
+function promoWhen(p) {
+  if (p.ends) {
+    const d = new Date(`${p.ends}T12:00:00`);
+    const today = new Date(); today.setHours(12, 0, 0, 0);
+    const left = Math.round((d - today) / 86400000);
+    if (left <= 0) return 'Solo hoy';
+    if (left === 1) return 'Termina mañana';
+    return `Hasta el ${d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}`;
+  }
+  if (p.days?.length === 1) return `Todos los ${WD[p.days[0]]}`;
+  return '';
+}
+
+function renderPromos() {
+  const box = $('#promos');
+  if (!box) return;
+  const list = STAFF ? [] : menu.promos || [];
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `
+    <div class="promo-row${list.length === 1 ? ' single' : ''}">
+      ${list.map((p) => {
+        const prod = p.product_id ? productById(p.product_id) : null;
+        const when = promoWhen(p);
+        const Tag = prod ? 'button' : 'div';
+        return `<${Tag} class="promo t-${esc(p.theme || 'naranja')}"${prod ? ` data-promo="${prod.id}" aria-label="${esc(p.title)}, pedir"` : ''}>
+          <div class="promo-text">
+            <span class="promo-badge">${esc(p.badge || 'Promo')}</span>
+            <strong class="promo-title">${esc(p.title)}</strong>
+            ${p.description ? `<span class="promo-desc">${esc(p.description)}</span>` : ''}
+            <span class="promo-foot">
+              ${p.price != null ? `<span class="promo-price">${shortMoney(p.price)}</span>` : ''}
+              ${p.old_price != null && p.price != null && p.old_price > p.price ? `<s class="promo-old">${shortMoney(p.old_price)}</s>` : ''}
+              ${prod ? '<span class="promo-cta">Pedir →</span>' : ''}
+            </span>
+            ${when ? `<span class="promo-when">⏰ ${esc(when)}</span>` : ''}
+          </div>
+          <div class="promo-art">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : prod ? productThumbArt(prod) : '<span class="promo-emoji">🎉</span>'}</div>
+        </${Tag}>`;
+      }).join('')}
+    </div>`;
+  $$('[data-promo]', box).forEach((b) => b.addEventListener('click', () => openProduct(productById(Number(b.dataset.promo)))));
+}
+const productThumbArt = (p) => (p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : productArt(p, catName(p)));
 
 /* ---------- Ficha de un sabor: ilustración e ingredientes (sin mandar a comprar) ---------- */
 const INGREDIENT_EMOJI = [

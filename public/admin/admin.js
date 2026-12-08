@@ -107,7 +107,7 @@ $('#store-open').addEventListener('change', async (e) => {
  * La sección elegida se recuerda. Las direcciones viejas (#toppings, #delivery) siguen funcionando.
  */
 const SECTIONS = {
-  menu: [['products', '🥗 Productos'], ['toppings', '🧩 Toppings y opciones']],
+  menu: [['products', '🥗 Productos'], ['toppings', '🧩 Toppings y opciones'], ['promos', '🏷️ Promos']],
   inventory: [['stock', '📦 Existencias'], ['purchases', '🧾 Compras'], ['costs', '💰 Costos y ganancia']],
   settings: [['general', '🏪 Negocio y pagos'], ['delivery', '🛵 Envío y entrega'], ['notify', '🔔 Avisos'], ['staff', '🧑‍🍳 Meseros y acceso'], ['api', '🔌 Integraciones']],
 };
@@ -122,7 +122,7 @@ const setSection = (t, s) => store.set(`adm_sec_${t}`, s);
 const renderSettingsSection = () => (sectionOf('settings') === 'delivery' ? renderDelivery() : renderSettings());
 const TABS = {
   orders: renderOrders,
-  menu: () => (sectionOf('menu') === 'toppings' ? renderToppings() : renderMenu()),
+  menu: () => (sectionOf('menu') === 'toppings' ? renderToppings() : sectionOf('menu') === 'promos' ? renderPromos() : renderMenu()),
   inventory: () => renderInventory(),
   settings: renderSettingsSection,
 };
@@ -757,6 +757,87 @@ async function renderMenu() {
       await A(`/products/${input.dataset.toggleProduct}`, { method: 'PUT', body: { active: input.checked } });
       input.closest('.list-row').classList.toggle('inactive', !input.checked);
       toast(input.checked ? 'Producto visible' : 'Producto oculto (agotado)');
+    } catch (e) { input.checked = !input.checked; toast(e.message); }
+  }));
+}
+
+/* ================================= Promos ================================= */
+
+const PROMO_THEMES = [['naranja', '🟠 Naranja'], ['turquesa', '🔵 Turquesa'], ['morado', '🟣 Morado (açaí)'], ['verde', '🟢 Verde'], ['rosa', '🩷 Rosa']];
+const WEEKDAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const WD_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+function promoWhen(p) {
+  const parts = [];
+  if (p.days?.length && p.days.length < 7) parts.push(p.days.map((d) => WD_SHORT[d]).join(', '));
+  const d = (s) => new Date(`${s}T12:00:00`).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+  if (p.starts && p.ends) parts.push(`del ${d(p.starts)} al ${d(p.ends)}`);
+  else if (p.starts) parts.push(`desde el ${d(p.starts)}`);
+  else if (p.ends) parts.push(`hasta el ${d(p.ends)}`);
+  return parts.join(' · ') || 'Todos los días';
+}
+
+async function renderPromos() {
+  const [promos, products] = await Promise.all([A('/promos'), A('/products')]);
+  const fields = [
+    { name: 'title', label: 'Título', placeholder: 'Ej. 2 mini bowls' },
+    { name: 'description', label: 'Descripción corta (opcional)', type: 'textarea', rows: 2, placeholder: 'Ej. Elige 2 sabores. Solo para comer aquí.' },
+    { name: 'price', label: 'Precio de la promo (opcional)', type: 'number', step: '0.5', hint: 'Ej. 150. Déjalo vacío si la promo no tiene precio (ej. topping gratis).' },
+    { name: 'old_price', label: 'Precio normal (opcional)', type: 'number', step: '0.5', hint: 'Se muestra tachado para que se vea el ahorro. Ej. 180.' },
+    { name: 'badge', label: 'Etiqueta', placeholder: 'Promo, Solo hoy, 2x1, Nuevo…' },
+    { name: 'theme', label: 'Color de la tarjeta', type: 'select', options: PROMO_THEMES.map(([value, label]) => ({ value, label })) },
+    { name: 'image', label: 'Foto (opcional)', type: 'image' },
+    { name: 'product_id', label: 'Al tocarla abre el producto…', type: 'select',
+      options: [{ value: '', label: '— Ninguno (solo informativa) —' }, ...products.map((p) => ({ value: p.id, label: `${p.name} · ${money(p.price)}${p.active ? '' : ' (oculto)'}` }))],
+      hint: 'Para que el cliente la pueda pedir: crea el combo como producto en Menú → Productos (ej. "Promo 2 mini bowls", $150, con sus opciones) y elígelo aquí.' },
+    { name: 'days', label: 'Días en que aparece', type: 'checks', options: WEEKDAYS.map((l, i) => ({ value: i, label: l })), hint: 'Sin marcar ninguno = todos los días.' },
+    { name: 'starts', label: 'Empieza (opcional)', type: 'date' },
+    { name: 'ends', label: 'Termina (opcional)', type: 'date', hint: 'Después de esta fecha se oculta sola.' },
+    { name: 'active', label: 'Activa', type: 'checkbox' },
+    { name: 'sort', label: 'Orden', type: 'number', step: '1', hint: 'Los números menores aparecen primero.' },
+  ];
+  const editPromo = (p) => openForm({
+    title: p ? 'Editar promo' : 'Nueva promo',
+    fields,
+    values: p ? { ...p, product_id: p.product_id ?? '', price: p.price ?? '', old_price: p.old_price ?? '' }
+      : { badge: 'Promo', theme: 'naranja', active: true, days: [], sort: promos.length + 1 },
+    onSubmit: async (v) => {
+      await A(p ? `/promos/${p.id}` : '/promos', { method: p ? 'PUT' : 'POST', body: v });
+      toast(p ? '✓ Promo actualizada' : '✓ Promo creada');
+      renderPromos();
+    },
+    onDelete: p ? async () => { await A(`/promos/${p.id}`, { method: 'DELETE' }); toast('Promo eliminada'); renderPromos(); } : null,
+    deleteConfirm: p ? `¿Eliminar la promo "${p.title}"? Si solo quieres pausarla, desmarca "Activa".` : '',
+  });
+  const prodName = (id) => products.find((x) => x.id === id)?.name;
+
+  view.innerHTML = `
+    <div class="view-head"><h2>Promos</h2><button class="btn" data-new-promo>+ Nueva promo</button></div>
+    <p class="muted" style="margin-top:-4px">Salen al inicio de la página de pedidos, en tarjetas de colores. Puedes programarlas por días o fechas.</p>
+    <div class="panel">
+      ${promos.length ? promos.map((p) => `
+        <div class="list-row ${p.active ? '' : 'inactive'}">
+          <div class="promo-dot t-${esc(p.theme || 'naranja')}">${p.image ? `<img src="${esc(p.image)}" alt="">` : '🏷️'}</div>
+          <div class="grow">
+            <div class="name">${esc(p.title)} ${p.price != null ? `<span class="muted">· ${money(p.price)}</span>` : ''}
+              ${p.live ? '<span class="inv-chip s-ok">Visible hoy</span>' : `<span class="inv-chip">${p.active ? 'Hoy no se muestra' : 'Pausada'}</span>`}</div>
+            <div class="sub">${esc(promoWhen(p))}${p.product_id ? ` · abre ${esc(prodName(p.product_id) || 'producto eliminado')}` : ' · informativa'}</div>
+          </div>
+          <div class="row-actions">
+            <label class="switch" title="Activa"><input type="checkbox" data-toggle-promo="${p.id}" ${p.active ? 'checked' : ''}><span class="slider"></span></label>
+            <button class="btn btn-ghost btn-sm" data-edit-promo="${p.id}">Editar</button>
+          </div>
+        </div>`).join('') : `<div class="empty"><div class="big">🏷️</div><p>Aún no hay promos.</p>
+          <p class="muted small">Ej. "2 mini bowls por $150", "Sandwich clásico + smoothie $200" o "Topping extra gratis en bowl grande".</p></div>`}
+    </div>`;
+
+  $('[data-new-promo]', view).addEventListener('click', () => editPromo(null));
+  $$('[data-edit-promo]', view).forEach((b) => b.addEventListener('click', () => editPromo(promos.find((p) => p.id === Number(b.dataset.editPromo)))));
+  $$('[data-toggle-promo]', view).forEach((input) => input.addEventListener('change', async () => {
+    try {
+      await A(`/promos/${input.dataset.togglePromo}`, { method: 'PUT', body: { active: input.checked } });
+      toast(input.checked ? 'Promo activada' : 'Promo pausada');
+      renderPromos();
     } catch (e) { input.checked = !input.checked; toast(e.message); }
   }));
 }

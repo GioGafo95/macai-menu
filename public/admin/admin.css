@@ -315,3 +315,9 @@ select.recipe-unit { padding: 10px 6px; }
   padding: 10px 12px; border-radius: 14px; background: #fff1e3; border: 1px solid #ffd9b8; }
 .push-nudge-actions { display: flex; align-items: center; gap: 6px; }
 .push-nudge .icon-btn { width: 32px; height: 32px; box-shadow: none; background: transparent; }
+
+/* Promos */
+.promo-dot { width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center; font-size: 1.2rem; overflow: hidden; }
+.promo-dot img { width: 100%; height: 100%; object-fit: cover; }
+.promo-dot.t-naranja { background: #ffe2cc; } .promo-dot.t-turquesa { background: #d3f3fa; } .promo-dot.t-morado { background: #ecdcf0; }
+.promo-dot.t-verde { background: #dcf2e2; } .promo-dot.t-rosa { background: #fde0e7; }

@@ -3,6 +3,7 @@ import { getSettings, getCatalog, bySort, PUBLIC_KEYS } from '../data.js';
 import { buildOrder, createOrder, getOrderByToken, publicOrder, activeZones, formatOrderText, formatDriverText, isAvailable, byDistance, estimatedTimeFor, listOrders } from '../orders.js';
 import { quoteDelivery, parsePoint } from '../distance.js';
 import { catalogWithStock } from '../inventory.js';
+import { livePromos } from '../promos.js';
 import { notifyNewOrder } from '../notify.js';
 import { HttpError, rateLimit, settle, baseUrlOf } from '../util.js';
 
@@ -49,7 +50,8 @@ export async function menuPayload() {
     for (const p of products) if (!categories.find((c) => c.id === p.category_id)) p.category_id = 0;
   }
 
-  return { settings, categories, products, groups, zones: activeZones(cat), popular: await popular(products, groups) };
+  const promos = livePromos(rawCat, new Set(products.map((p) => p.id)));
+  return { settings, categories, products, groups, zones: activeZones(cat), popular: await popular(products, groups), promos };
 }
 
 /**
