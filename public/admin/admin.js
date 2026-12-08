@@ -682,6 +682,9 @@ async function renderMenu() {
       hint: 'Ej. 2 = "incluye 2 toppings, spreads o frutas". 0 = todas se cobran.' },
     { name: 'included_value', label: 'Valor cubierto por cada opción incluida', type: 'number', step: '0.5',
       hint: 'Ej. 10 = cubre opciones de $10; si eligen una de $15 se cobra la diferencia ($5).' },
+    { name: 'combo_count', label: 'Combo: ¿cuántas piezas arma el cliente?', type: 'number', step: '1',
+      hint: 'Ej. 2 para "2 mini bowls": el cliente elige sabor y toppings de cada uno por separado. Deja 0 si es un producto normal. Las opciones incluidas cuentan por cada pieza.' },
+    { name: 'combo_label', label: 'Nombre de cada pieza del combo', placeholder: 'Ej. Mini bowl', hint: 'Se ve como "Mini bowl 1", "Mini bowl 2".' },
     { name: 'allow_notes', label: 'Permitir notas del cliente (ej. "sin plátano")', type: 'checkbox' },
     { name: 'featured', label: 'Marcar como favorito ⭐', type: 'checkbox' },
     { name: 'active', label: 'Disponible (visible en el menú)', type: 'checkbox' },
@@ -729,7 +732,7 @@ async function renderMenu() {
             ${p.image ? `<img class="mini-thumb" src="${esc(p.image)}" alt="">` : `<div class="mini-thumb">${emojiFor(p.id)}</div>`}
             <div class="grow">
               <div class="name">${esc(p.name)} ${p.featured ? '⭐' : ''}</div>
-              <div class="sub">${money(p.price)}${p.topping_group_ids.length ? ` · ${p.topping_group_ids.length} grupo(s) de opciones` : ''}${p.included_count ? ` · incluye ${p.included_count}` : ''}${p.active ? '' : ' · Oculto'}</div>
+              <div class="sub">${money(p.price)}${p.combo_count >= 2 ? ` · combo de ${p.combo_count} ${esc((p.combo_label || 'piezas').toLowerCase())}` : ''}${p.topping_group_ids.length ? ` · ${p.topping_group_ids.length} grupo(s) de opciones` : ''}${p.included_count ? ` · incluye ${p.included_count}` : ''}${p.active ? '' : ' · Oculto'}</div>
             </div>
             <div class="row-actions">
               <label class="switch" title="Disponible"><input type="checkbox" data-toggle-product="${p.id}" ${p.active ? 'checked' : ''}><span class="slider"></span></label>

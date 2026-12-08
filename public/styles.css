@@ -526,3 +526,15 @@ button.promo:active { transform: scale(.985); }
 .promo-art .art { width: 100px; height: auto; filter: drop-shadow(0 8px 12px rgba(0,0,0,.2)); }
 .promo-emoji { font-size: 3rem; }
 @media (min-width: 720px) { .promo-row { flex-wrap: wrap; overflow: visible; } .promo { flex: 1 1 320px; max-width: 520px; } }
+
+/* ---------- Combos: una sección por pieza ---------- */
+.combo-steps { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 4px; }
+.combo-step { border: 1.5px solid var(--line); background: #fff; color: var(--navy); padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: .85rem; }
+.combo-step.active { background: var(--leaf-soft); color: #1d7a43; border-color: transparent; }
+.combo-step.active::before { content: '✓ '; }
+.combo-part { margin-top: 18px; padding: 14px 14px 4px; border-radius: 18px; background: var(--cyan-soft); scroll-margin-top: 12px; }
+.combo-part.done { background: var(--leaf-soft); }
+.combo-part-title { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; font-size: 1.15rem; color: var(--navy); }
+.combo-part-title > span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--navy); color: #fff; font-size: .9rem; }
+.combo-part-title small { margin-left: auto; font-family: var(--font-body); font-size: .8rem; color: #1d7a43; font-weight: 800; }
+.combo-part .group { background: transparent; }

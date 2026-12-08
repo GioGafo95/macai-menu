@@ -64,6 +64,17 @@ export function groupToppings(list = []) {
   }
   return out;
 }
+/** Opciones separadas por pieza de combo: [[label, toppings]] (un solo grupo sin etiqueta si no es combo). */
+export function byPart(list = []) {
+  if (!list.some((t) => t.part)) return [['', list]];
+  const out = new Map();
+  for (const t of list) {
+    const k = t.part_label || `Pieza ${t.part}`;
+    if (!out.has(k)) out.set(k, []);
+    out.get(k).push(t);
+  }
+  return [...out];
+}
 export const toppingText = (t, m) => `${t.name}${t.n > 1 ? ` ×${t.n}` : ''}${t.price > 0 ? ` (+${m(t.price)})` : ''}`;
 
 export function applyIncluded(toppings, count, value) {
@@ -78,6 +89,36 @@ export function applyIncluded(toppings, count, value) {
     t.included = true;
   }
   return toppings;
+}
+
+/** Combo: un producto que se arma N veces (ej. 2 mini bowls, cada uno con su sabor y toppings). */
+export const comboCount = (p) => (Number(p?.combo_count) >= 2 ? Math.min(Number(p.combo_count), 6) : 0);
+export const comboLabel = (p) => (p?.combo_label || 'Bowl').trim();
+
+/** Opciones elegidas para un producto (o una pieza de un combo), validadas contra sus grupos. */
+function pickToppings(p, cat, rawTops, where = `"${p.name}"`) {
+  const selected = new Map();
+  for (const id of rawTops) selected.set(id, (selected.get(id) || 0) + 1);
+  const toppings = [];
+  for (const gid of p.group_ids || []) {
+    const g = cat.groups.find((x) => x.id === gid);
+    if (!g) continue;
+    const picked = g.toppings.filter((o) => o.active).sort(bySort).filter((o) => selected.has(o.id));
+    const counted = new Map(picked.map((o) => [o.id, selected.get(o.id)]));
+    const times = (o) => counted.get(o.id);
+    for (const o of picked) {
+      if (times(o) > 1 && g.max_select === 1) throw new HttpError(400, `${where}: en "${g.name}" solo se elige una`);
+      if (times(o) > MAX_REPEAT) throw new HttpError(400, `${where}: máximo ${MAX_REPEAT} veces "${o.name}"`);
+    }
+    const total = picked.reduce((a, o) => a + times(o), 0);
+    picked.forEach((o) => selected.delete(o.id));
+    if (total < g.min_select) throw new HttpError(400, `${where}: elige al menos ${g.min_select} en "${g.name}"`);
+    if (g.max_select > 0 && total > g.max_select) throw new HttpError(400, `${where}: máximo ${g.max_select} en "${g.name}"`);
+    for (const o of picked) for (let k = 0; k < times(o); k++) toppings.push({ id: o.id, name: o.name, price: o.price, group: g.name, ...(g.extra ? { extra: true } : {}) });
+  }
+  if (selected.size) throw new HttpError(400, `Algunas opciones de "${p.name}" ya no están disponibles. Revisa tu carrito.`);
+  // Las opciones incluidas cuentan por producto (en un combo, por cada pieza)
+  return applyIncluded(toppings, p.included_count, p.included_value);
 }
 
 /** Producto disponible: activo y con su categoría visible (o sin categoría). */
@@ -109,33 +150,20 @@ export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
     if (!(quantity >= 1 && quantity <= 50)) throw new HttpError(400, `Cantidad inválida para "${p.name}"`);
 
     // Las opciones pueden venir repetidas (doble topping): se cuentan
-    const rawTops = (Array.isArray(it.toppings) ? it.toppings : []).slice(0, 60).map(Number);
-    const selected = new Map();
-    for (const id of rawTops) selected.set(id, (selected.get(id) || 0) + 1);
-    const toppings = [];
-    for (const gid of p.group_ids || []) {
-      const g = cat.groups.find((x) => x.id === gid);
-      if (!g) continue;
-      const picked = g.toppings.filter((o) => o.active).sort(bySort).filter((o) => selected.has(o.id));
-      const counted = new Map(picked.map((o) => [o.id, selected.get(o.id)]));
-      const times = (o) => counted.get(o.id);
-      for (const o of picked) {
-        if (times(o) > 1 && g.max_select === 1) throw new HttpError(400, `"${p.name}": en "${g.name}" solo se elige una`);
-        if (times(o) > MAX_REPEAT) throw new HttpError(400, `"${p.name}": máximo ${MAX_REPEAT} veces "${o.name}"`);
-      }
-      const total = picked.reduce((a, o) => a + times(o), 0);
-      picked.forEach((o) => selected.delete(o.id));
-      if (total < g.min_select) {
-        throw new HttpError(400, `"${p.name}": elige al menos ${g.min_select} en "${g.name}"`);
-      }
-      if (g.max_select > 0 && total > g.max_select) {
-        throw new HttpError(400, `"${p.name}": máximo ${g.max_select} en "${g.name}"`);
-      }
-      for (const o of picked) for (let k = 0; k < times(o); k++) toppings.push({ id: o.id, name: o.name, price: o.price, group: g.name, ...(g.extra ? { extra: true } : {}) });
+    const ids = (list) => (Array.isArray(list) ? list : []).slice(0, 60).map(Number);
+    let toppings;
+    const n = comboCount(p);
+    if (n) {
+      // Combo: cada pieza (ej. "Mini bowl 1", "Mini bowl 2") se arma con sus propias opciones
+      const parts = Array.isArray(it.parts) ? it.parts : [];
+      if (parts.length !== n) throw new HttpError(400, `"${p.name}": arma los ${n} ${comboLabel(p).toLowerCase()}s`);
+      toppings = parts.flatMap((list, k) => {
+        const label = `${comboLabel(p)} ${k + 1}`;
+        return pickToppings(p, cat, ids(list), `"${p.name}" (${label})`).map((t) => ({ ...t, part: k + 1, part_label: label }));
+      });
+    } else {
+      toppings = pickToppings(p, cat, ids(it.toppings));
     }
-    if (selected.size) throw new HttpError(400, `Algunas opciones de "${p.name}" ya no están disponibles. Revisa tu carrito.`);
-
-    applyIncluded(toppings, p.included_count, p.included_value);
     const unit_price = round2(p.price + toppings.reduce((a, t) => a + t.price, 0));
     const line_total = round2(unit_price * quantity);
     subtotal += line_total;
@@ -509,7 +537,9 @@ export function formatOrderText(o, s, { baseUrl = '', forCustomer = false } = {}
   L.push('');
   for (const it of o.items) {
     L.push(`${it.quantity}x ${it.name} — ${m(it.line_total)}`);
-    if (it.toppings.length) L.push(`   + ${groupToppings(it.toppings).map((t) => toppingText(t, m)).join(', ')}`);
+    for (const [label, list] of byPart(it.toppings)) {
+      if (list.length) L.push(`   ${label ? `${label}: ` : '+ '}${groupToppings(list).map((t) => toppingText(t, m)).join(', ')}`);
+    }
     if (it.note) L.push(`   Nota: ${it.note}`);
   }
   L.push('');

@@ -57,6 +57,16 @@ export const emojiFor = (id) => PLACEHOLDER_EMOJI[(Number(id) || 0) % PLACEHOLDE
 
 /** Agrupa opciones repetidas de un pedido: "Granola ×2 (+$10)". */
 export function toppingsText(list = [], moneyFn = money) {
+  // Combos: una línea por pieza ("Mini bowl 1: Macaí, Granola")
+  if (list.some((t) => t.part)) {
+    const parts = new Map();
+    for (const t of list) {
+      const k = t.part_label || `Pieza ${t.part}`;
+      if (!parts.has(k)) parts.set(k, []);
+      parts.get(k).push(t);
+    }
+    return [...parts].map(([k, l]) => `<b>${esc(k)}:</b> ${toppingsText(l.map(({ part, ...t }) => t), moneyFn)}`).join('<br>');
+  }
   const out = [];
   for (const t of list) {
     const same = out.find((x) => x.id === t.id && x.name === t.name);

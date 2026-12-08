@@ -91,7 +91,7 @@ const slim = (o) => ({
   fulfillment: o.fulfillment, fulfillment_label: o.fulfillment_label, table: o.table,
   customer_name: o.customer.name, taken_by: o.taken_by, source: o.source,
   total: o.total, paid: o.paid, payment_method: o.payment_method,
-  items: o.items.map((i) => ({ name: i.name, quantity: i.quantity, toppings: i.toppings.map((t) => t.name), note: i.note })),
+  items: o.items.map((i) => ({ name: i.name, quantity: i.quantity, toppings: i.toppings.map((t) => (t.part_label ? `${t.part_label}: ${t.name}` : t.name)), note: i.note })),
   notes: o.notes,
 });
 

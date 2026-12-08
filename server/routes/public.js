@@ -41,6 +41,7 @@ export async function menuPayload() {
     id: p.id, category_id: p.category_id, name: p.name, description: p.description, price: p.price,
     image: p.image, featured: !!p.featured, allow_notes: !!p.allow_notes,
     included_count: p.included_count || 0, included_value: p.included_value || 0,
+    combo_count: Number(p.combo_count) >= 2 ? Number(p.combo_count) : 0, combo_label: p.combo_label || '',
     groups: (p.group_ids || []).filter((gid) => groups[gid]?.options.length),
   }));
 

@@ -376,6 +376,7 @@ const repeatable = (g) => g.max_select !== 1;
 
 function openProduct(p, editKey, preselect) {
   if (!p) return;
+  if (comboCount(p)) return openCombo(p, editKey, preselect);
   const editing = editKey ? cart.find((i) => i.key === editKey) : null;
   let qty = editing?.quantity || 1;
   const groups = p.groups.map((id) => menu.groups[id]).filter(Boolean);
@@ -542,6 +543,226 @@ function openProduct(p, editKey, preselect) {
   update();
 }
 
+/* ========================== Combos (ej. 2 mini bowls) ========================== */
+
+/** Número de piezas del combo (0 = producto normal). */
+const comboCount = (p) => (Number(p?.combo_count) >= 2 ? Number(p.combo_count) : 0);
+const comboLabel = (p) => (p?.combo_label || 'Bowl').trim();
+
+/** Precio de un combo: precio del combo + lo que se cobra aparte en cada pieza (las incluidas cuentan por pieza). */
+function priceForCombo(p, parts) {
+  const opts = [];
+  let extra = 0;
+  parts.forEach((ids, k) => {
+    const r = priceFor({ ...p, price: 0 }, ids);
+    const label = `${comboLabel(p)} ${k + 1}`;
+    opts.push(...r.opts.map((o) => ({ ...o, part: k + 1, part_label: label })));
+    extra += r.unit;
+  });
+  return { opts, unit: p.price + extra };
+}
+
+/**
+ * Ficha de un combo: una sección por pieza ("Mini bowl 1", "Mini bowl 2"), cada una con todas
+ * las opciones del producto (sabor, toppings…), con sus propias opciones incluidas.
+ */
+function openCombo(p, editKey, preselect) {
+  const n = comboCount(p);
+  const label = comboLabel(p);
+  const editing = editKey ? cart.find((i) => i.key === editKey) : null;
+  let qty = editing?.quantity || 1;
+  const groups = p.groups.map((id) => menu.groups[id]).filter(Boolean);
+  // counts[k]: veces que se eligió cada opción en la pieza k
+  const counts = Array.from({ length: n }, (_, k) => {
+    const m = new Map();
+    for (const id of editing?.parts?.[k] || []) m.set(id, (m.get(id) || 0) + 1);
+    return m;
+  });
+  if (!editing && preselect && groups.some((g) => g.options.some((o) => o.id === preselect))) counts[0].set(preselect, 1);
+  const closed = !STAFF && S.store_open !== '1';
+
+  const partHtml = (k) => `
+    <section class="combo-part" data-part="${k}">
+      <h3 class="combo-part-title"><span>${k + 1}</span>${esc(label)} ${k + 1} <small data-part-state></small></h3>
+      ${p.included_count > 0 ? '<div class="included-box" data-included></div>' : ''}
+      ${groups.map((g) => {
+        const type = g.max_select === 1 && g.min_select === 1 ? 'radio' : 'checkbox';
+        const compact = g.options.length > 5 && !g.options.some((o) => o.description);
+        return `
+        <div class="group" data-group="${g.id}">
+          <div class="group-head"><h4>${esc(g.name)}</h4><span class="req" data-req>${groupRule(g)}</span></div>
+          <div class="${compact ? 'opts-grid' : ''}">
+          ${g.options.map((o) => `
+            <label class="option">
+              <input type="${type}" name="g${g.id}p${k}" value="${o.id}" ${counts[k].has(o.id) ? 'checked' : ''}>
+              <span class="opt-name">${esc(o.name)}${o.description ? `<small>${esc(o.description)}</small>` : ''}</span>
+              <span class="opt-price" data-price="${o.id}">${o.price > 0 ? '+' + money(o.price) : ''}</span>
+              ${repeatable(g) ? `<span class="opt-qty" data-oqty="${o.id}" hidden>
+                <button type="button" data-ominus="${o.id}" aria-label="Quitar uno de ${esc(o.name)}">−</button><b data-oq="${o.id}">1</b><button type="button" data-oplus="${o.id}" aria-label="Uno más de ${esc(o.name)}">+</button>
+              </span>` : ''}
+            </label>`).join('')}
+          </div>
+        </div>`;
+      }).join('')}
+    </section>`;
+
+  const sheet = openSheet(`
+    <div class="sheet-head">
+      ${productThumb(p, 'sheet-img')}
+      <button class="icon-btn sheet-close" data-close aria-label="Cerrar">×</button>
+    </div>
+    <div class="sheet-body">
+      <div class="sheet-title" style="padding:18px 0 4px"><h2>${esc(p.name)}</h2><span class="price">${money(p.price)}</span></div>
+      <p class="muted" style="margin:0">${esc(p.description)}</p>
+      <div class="combo-steps" role="tablist">${Array.from({ length: n }, (_, k) => `<button type="button" class="combo-step" data-goto="${k}">${esc(label)} ${k + 1}</button>`).join('')}</div>
+      ${Array.from({ length: n }, (_, k) => partHtml(k)).join('')}
+      ${p.allow_notes ? `
+        <div class="field">
+          <label for="p-note">Notas para la cocina <span class="muted small">(opcional)</span></label>
+          <textarea class="input" id="p-note" maxlength="200" placeholder="Ej. el ${esc(label.toLowerCase())} 2 sin plátano">${esc(editing?.note || '')}</textarea>
+        </div>` : ''}
+    </div>
+    <div class="sheet-foot">
+      <div class="stepper"><button type="button" data-dec aria-label="Menos">−</button><span data-qty>${qty}</span><button type="button" data-inc aria-label="Más">+</button></div>
+      <button class="btn btn-lg" style="flex:1" data-add ${closed ? 'disabled' : ''}></button>
+    </div>`);
+
+  const addBtn = $('[data-add]', sheet);
+  const partBox = (k) => $(`[data-part="${k}"]`, sheet);
+  const timesOf = (k, i) => (i.checked ? counts[k].get(Number(i.value)) || 1 : 0);
+  const groupCount = (k, g) => $$(`[data-group="${g.id}"] input`, partBox(k)).reduce((a, i) => a + timesOf(k, i), 0);
+  const idsOf = (k) => $$('input:checked', partBox(k)).flatMap((i) => Array(timesOf(k, i)).fill(Number(i.value)));
+  const partOk = (k) => groups.every((g) => groupCount(k, g) >= g.min_select);
+
+  function update() {
+    let ok = true;
+    const parts = Array.from({ length: n }, (_, k) => idsOf(k));
+    for (let k = 0; k < n; k++) {
+      const box = partBox(k);
+      const pricing = priceFor({ ...p, price: 0 }, parts[k]);
+      for (const g of groups) {
+        const gbox = $(`[data-group="${g.id}"]`, box);
+        const count = groupCount(k, g);
+        const full = g.max_select > 0 && count >= g.max_select;
+        $$('input', gbox).forEach((i) => {
+          i.disabled = !i.checked && full && i.type === 'checkbox' && g.max_select !== 1;
+          i.closest('.option').classList.toggle('disabled', i.disabled);
+          const q = $(`[data-oqty="${i.value}"]`, gbox);
+          if (q) {
+            const t = timesOf(k, i);
+            q.hidden = !i.checked;
+            $(`[data-oq="${i.value}"]`, q).textContent = t;
+            $('[data-oplus]', q).disabled = full || t >= MAX_REPEAT;
+            i.closest('.option').classList.toggle('has-qty', i.checked);
+          }
+          const o = g.options.find((x) => x.id === Number(i.value));
+          const tag = $(`[data-price="${o.id}"]`, gbox);
+          if (!(o.price > 0)) return;
+          const mine = pricing.opts.filter((x) => x.id === o.id);
+          const sel = mine.length ? { included: mine.some((x) => x.included), charged: mine.reduce((a, x) => a + x.charged, 0) } : null;
+          let text = `+${money(o.price)}`;
+          let inc = false;
+          if (sel && !sel.included) text = `+${money(sel.charged)}`;
+          if (sel?.included) { inc = true; text = sel.charged > 0 ? `Incluido +${money(sel.charged)}` : 'Incluido'; }
+          else if (!sel && pricing.left > 0 && !g.extra) { inc = true; text = o.price > p.included_value ? `Incluido +${money(o.price - p.included_value)}` : 'Incluido'; }
+          tag.textContent = text;
+          tag.classList.toggle('inc', inc);
+        });
+        const req = $('[data-req]', gbox);
+        const met = count >= g.min_select;
+        if (!met) ok = false;
+        req.classList.toggle('need', !met);
+        req.classList.toggle('ok', g.min_select > 0 && met);
+      }
+      const inc = $('[data-included]', box);
+      if (inc) {
+        const c = p.included_count;
+        inc.innerHTML = pricing.left > 0
+          ? `🎁 Incluye <strong>${c} ${c === 1 ? 'opción' : 'opciones'}</strong> sin costo. Te ${pricing.left === 1 ? 'queda' : 'quedan'} <strong>${pricing.left}</strong>.`
+          : `✅ Ya elegiste tus ${c} incluidas. Las siguientes tienen costo extra.`;
+        inc.classList.toggle('done', pricing.left === 0);
+      }
+      const done = partOk(k);
+      $('[data-part-state]', box).textContent = done ? '✓ Listo' : '';
+      box.classList.toggle('done', done);
+      $(`[data-goto="${k}"]`, sheet).classList.toggle('active', done);
+    }
+    const total = priceForCombo(p, parts).unit;
+    $('[data-qty]', sheet).textContent = qty;
+    addBtn.innerHTML = `${closed ? 'Cerrado por ahora' : editing ? 'Actualizar' : 'Agregar'} · ${money(total * qty)}`;
+    addBtn.dataset.ok = ok ? '1' : '';
+  }
+
+  sheet.addEventListener('click', (e) => {
+    const go = e.target.closest('[data-goto]');
+    if (go) { partBox(Number(go.dataset.goto)).scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const plus = e.target.closest('[data-oplus]');
+    const minus = e.target.closest('[data-ominus]');
+    if (!plus && !minus) return;
+    e.preventDefault();
+    const k = Number((plus || minus).closest('[data-part]').dataset.part);
+    const id = Number((plus || minus).dataset.oplus || (plus || minus).dataset.ominus);
+    const t = counts[k].get(id) || 1;
+    if (plus) counts[k].set(id, Math.min(MAX_REPEAT, t + 1));
+    else if (t > 1) counts[k].set(id, t - 1);
+    else { counts[k].delete(id); $(`input[value="${id}"]`, (plus || minus).closest('.group')).checked = false; }
+    update();
+  });
+  sheet.addEventListener('change', (e) => {
+    const i = e.target;
+    const part = i.closest('[data-part]');
+    if (!part) { update(); return; }
+    const k = Number(part.dataset.part);
+    if (i.type === 'checkbox') {
+      if (i.checked) counts[k].set(Number(i.value), 1);
+      else counts[k].delete(Number(i.value));
+      const gid = Number(i.closest('[data-group]').dataset.group);
+      if (i.checked && menu.groups[gid]?.max_select === 1) $$(`input[name="${i.name}"]`, part).forEach((o) => { if (o !== i) { o.checked = false; counts[k].delete(Number(o.value)); } });
+    }
+    update();
+    // Al completar el sabor de una pieza, baja a la siguiente
+    const gid = Number(i.closest('[data-group]')?.dataset.group);
+    const g = menu.groups[gid];
+    if (i.type === 'radio' && g?.min_select === 1 && g.max_select === 1 && k < n - 1 && partOk(k) && !partOk(k + 1)) {
+      setTimeout(() => partBox(k + 1).scrollIntoView({ behavior: 'smooth', block: 'start' }), 250);
+    }
+  });
+  $('[data-dec]', sheet).addEventListener('click', () => { qty = Math.max(1, qty - 1); update(); });
+  $('[data-inc]', sheet).addEventListener('click', () => { qty = Math.min(50, qty + 1); update(); });
+
+  addBtn.addEventListener('click', () => {
+    if (!addBtn.dataset.ok) {
+      for (let k = 0; k < n; k++) {
+        const g = groups.find((x) => groupCount(k, x) < x.min_select);
+        if (g) {
+          toast(`${label} ${k + 1}: elige una opción en "${g.name}"`);
+          $(`[data-group="${g.id}"]`, partBox(k)).scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+      }
+      return;
+    }
+    const parts = Array.from({ length: n }, (_, k) => idsOf(k));
+    const toppings = parts.flat();
+    const note = $('#p-note', sheet)?.value.trim() || '';
+    const sig = `${p.id}|${parts.map((l) => [...l].sort((a, b) => a - b).join(',')).join('/')}|${note}`;
+    if (editing) {
+      Object.assign(editing, { quantity: qty, parts, toppings, note, key: sig });
+      mergeDuplicates();
+    } else {
+      const same = cart.find((i) => i.key === sig);
+      if (same) same.quantity = Math.min(50, same.quantity + qty);
+      else cart.push({ key: sig, product_id: p.id, quantity: qty, parts, toppings, note });
+    }
+    saveCart();
+    closeSheet();
+    if (editing) openCart();
+    else toast(`✓ ${p.name} agregado`);
+  });
+
+  update();
+}
+
 /* ================================ Carrito ================================ */
 
 function mergeDuplicates() {
@@ -585,7 +806,9 @@ function priceFor(p, selectedIds) {
 function itemInfo(item) {
   const p = productById(item.product_id);
   if (!p) return null;
-  const { opts, unit } = priceFor(p, item.toppings);
+  // Un combo guardado sin sus piezas (o con otro número de piezas) ya no es válido
+  if (comboCount(p) && item.parts?.length !== comboCount(p)) return null;
+  const { opts, unit } = comboCount(p) ? priceForCombo(p, item.parts) : priceFor(p, item.toppings);
   return { p, opts, unit, total: unit * item.quantity };
 }
 
@@ -1006,7 +1229,7 @@ function openCheckout() {
       const res = await api(`${API}/orders`, {
         method: 'POST',
         body: {
-          items: cart.map((i) => ({ product_id: i.product_id, quantity: i.quantity, toppings: i.toppings, note: i.note })),
+          items: cart.map((i) => ({ product_id: i.product_id, quantity: i.quantity, toppings: i.toppings, ...(i.parts ? { parts: i.parts } : {}), note: i.note })),
           customer_name: checkout.customer_name,
           customer_phone: checkout.customer_phone,
           fulfillment: checkout.fulfillment,

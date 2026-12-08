@@ -102,6 +102,13 @@ function applyProductFields(cat, p, b) {
   if (has('sort')) p.sort = int(b.sort);
   if (has('included_count')) p.included_count = Math.max(0, int(b.included_count));
   if (has('included_value')) p.included_value = num(b.included_value || 0, 'El valor de las opciones incluidas');
+  // Combo: el cliente arma N piezas, cada una con sus opciones (0 o 1 = producto normal)
+  if (has('combo_count')) {
+    const n = b.combo_count === '' || b.combo_count === null ? 0 : int(b.combo_count);
+    if (n < 0 || n > 6) throw new HttpError(400, 'Un combo puede tener de 2 a 6 piezas');
+    p.combo_count = n >= 2 ? n : 0;
+  }
+  if (has('combo_label')) p.combo_label = str(b.combo_label, 30);
   if (Array.isArray(b.topping_group_ids)) {
     p.group_ids = [...new Set(b.topping_group_ids.map(Number))].filter((gid) => find(cat.groups, gid));
   }
