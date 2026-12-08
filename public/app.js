@@ -1,5 +1,5 @@
 import { $, $$, esc, money, setCurrency, api, toast, store, emojiFor, toppingsText } from './common.js';
-import { createMap, searchAddress, reverseAddress, currentPosition } from './map.js';
+import { createMap, searchAddress, reverseAddress, currentPosition, newPlacesSession, placesSuggest, placeLocation } from './map.js';
 import { productArt, palette } from './art.js';
 
 // Modo mesero (/mesero/): la misma página, pero el personal captura el pedido del cliente.
@@ -970,7 +970,7 @@ function openCheckout() {
           <div class="field">
             <span class="label">📍 ¿A dónde te lo llevamos?</span>
             <div class="search-row">
-              <input class="input" id="c-search" type="search" enterkeyhint="search" autocomplete="off" placeholder="Busca tu calle y colonia">
+              <input class="input" id="c-search" type="search" enterkeyhint="search" autocomplete="off" placeholder="${S.address_search === 'google' ? 'Escribe tu calle y número, colonia o un lugar' : 'Busca tu calle y colonia'}">
               <button type="button" class="btn btn-light" data-search>Buscar</button>
             </div>
             <div class="search-results hidden" data-results></div>
@@ -1105,11 +1105,21 @@ function openCheckout() {
     } finally { mapStarting = false; }
   }
 
+  let chosenLabel = ''; // dirección que dio el buscador para el punto que se acaba de elegir
   function pick(point) {
     checkout.location = point;
     sync();
     requestQuote(point);
-    fillAddress(point);
+    const label = chosenLabel;
+    chosenLabel = '';
+    if (label) useAddress(label); else fillAddress(point);
+  }
+
+  function useAddress(text) {
+    const ta = $('#c-address', sheet);
+    if (ta.value.trim() && ta.value !== autoAddress) return; // ya la escribió el cliente
+    autoAddress = ta.value = text;
+    sync();
   }
 
   async function fillAddress(point) {
@@ -1144,12 +1154,57 @@ function openCheckout() {
     update();
   }
 
+  // Buscador: con Google sugiere mientras escriben; si no hay Google (o falla), OpenStreetMap con el botón.
+  let useGoogle = S.address_search === 'google';
+  let placesSession = newPlacesSession(), suggestSeq = 0, suggestTimer = null;
+
+  async function suggest(now = false) {
+    clearTimeout(suggestTimer);
+    const input = $('#c-search', sheet);
+    const q = input.value.trim();
+    const list = $('[data-results]', sheet);
+    if (q.length < 3) { list.classList.add('hidden'); if (now) input.focus(); return; }
+    if (!now) { suggestTimer = setTimeout(() => suggest(true), 300); return; }
+    const seq = ++suggestSeq;
+    list.classList.remove('hidden');
+    if (!list.children.length || list._osm) list.innerHTML = '<div class="muted small">Buscando…</div>';
+    try {
+      const results = await placesSuggest(q, placesSession);
+      if (seq !== suggestSeq) return;
+      list._osm = false;
+      list._results = results;
+      list.innerHTML = results.length
+        ? results.map((r, i) => `<button type="button" data-result="${i}"><span class="sr-pin">📍</span><span><strong>${esc(r.main)}</strong>${r.secondary ? `<small>${esc(r.secondary)}</small>` : ''}</span></button>`).join('')
+        : '<div class="muted small">No encontramos esa dirección. Prueba con calle y número, colonia o un lugar cercano, o toca el mapa.</div>';
+    } catch (e) {
+      if (seq !== suggestSeq) return;
+      if (e.status === 404 || e.status === 502) { useGoogle = false; return doSearch(); } // sin Google: OpenStreetMap
+      list.innerHTML = `<div class="muted small">${esc(e.message)}</div>`;
+    }
+  }
+
+  async function choosePlace(r) {
+    const list = $('[data-results]', sheet);
+    list.innerHTML = '<div class="muted small">Ubicando…</div>';
+    try {
+      const p = await placeLocation(r.id, placesSession);
+      placesSession = newPlacesSession(); // la siguiente búsqueda es otra sesión
+      list.classList.add('hidden');
+      chosenLabel = p.label || [r.main, r.secondary].filter(Boolean).join(', ');
+      picker?.set(p);
+    } catch (e) {
+      list.innerHTML = `<div class="muted small">${esc(e.message)}</div>`;
+    }
+  }
+
   async function doSearch() {
+    if (useGoogle) return suggest(true);
     const input = $('#c-search', sheet);
     const q = input.value.trim();
     const list = $('[data-results]', sheet);
     if (q.length < 3) { input.focus(); return; }
     list.classList.remove('hidden');
+    list._osm = true;
     list.innerHTML = '<div class="muted small">Buscando…</div>';
     try {
       const results = await searchAddress(q, storePoint());
@@ -1167,6 +1222,7 @@ function openCheckout() {
   $('#c-search', sheet)?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); doSearch(); }
   });
+  $('#c-search', sheet)?.addEventListener('input', () => { if (useGoogle) suggest(); });
   sheet.addEventListener('click', (e) => {
     const t = e.target.closest('button');
     if (!t) return;
@@ -1176,8 +1232,9 @@ function openCheckout() {
     if (t.dataset.result) {
       const list = $('[data-results]', sheet);
       const r = list._results?.[Number(t.dataset.result)];
+      if (r?.id) { choosePlace(r); return; }
       list.classList.add('hidden');
-      if (r) picker?.set(r);
+      if (r) { chosenLabel = r.label || ''; picker?.set(r); }
     }
     if ('locate' in t.dataset) {
       t.disabled = true;

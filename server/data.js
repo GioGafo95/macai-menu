@@ -51,6 +51,7 @@ const DEFAULTS = {
   notify_twilio_whatsapp: '0',
   notify_twilio_call: '0',
   public_url: '',
+  google_maps_key: '', // Google Places: buscador de direcciones (solo lo usa el servidor)
   webhook_url: '',
   webhook_secret: '',
   api_key: '',

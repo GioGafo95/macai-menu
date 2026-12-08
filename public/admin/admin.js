@@ -1,5 +1,5 @@
 import { $, $$, esc, money, setCurrency, api, toast, store, emojiFor, toppingsText } from '/common.js';
-import { createMap, searchAddress } from '/map.js';
+import { createMap, searchAddress, placesSuggest, placeLocation, newPlacesSession } from '/map.js';
 
 /* ================================ Constantes ================================ */
 
@@ -978,6 +978,8 @@ async function renderDelivery() {
         hint: 'Ej. "2 = 35" → hasta 2 km cuesta $35. Más allá del último rango (ej. ejidos) no se acepta el envío y se le pide al cliente que te escriba por WhatsApp.' },
       { name: 'store_lat', type: 'hidden' },
       { name: 'store_lng', type: 'hidden' },
+      { name: 'google_maps_key', label: 'Clave de Google Maps (buscador de direcciones)', type: 'password', placeholder: 'AIza…',
+        hint: 'Con esta clave, al escribir su dirección el cliente ve las mismas sugerencias que en Google Maps (colonias, números y lugares de Los Mochis y alrededores). Vacía = se usa el mapa gratis de OpenStreetMap. Activa "Places API (New)" en Google Cloud.' },
     ],
     extra: `
       <div class="field" style="margin-top:14px">
@@ -1027,7 +1029,13 @@ async function wireStoreMap() {
       const q = $('#store-search', form).value.trim();
       if (q.length < 3) return;
       try {
-        const [r] = await searchAddress(q, point());
+        let r;
+        if (settings.google_maps_key) {
+          const s = newPlacesSession();
+          const [first] = await placesSuggest(q, s).catch(() => []);
+          if (first) r = await placeLocation(first.id, s).catch(() => null);
+        }
+        if (!r) [r] = await searchAddress(q, point());
         if (r) picker.set(r); else toast('No encontramos esa dirección; mueve el pin a mano.', 4000);
       } catch (e) { toast(e.message, 4000); }
     };

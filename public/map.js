@@ -85,6 +85,25 @@ export async function searchAddress(q, near) {
     .filter((r) => !seen.has(r.label) && seen.add(r.label)); // una calle puede venir en varios tramos
 }
 
+/* ---- Google Places (pasa por nuestro servidor; la clave no llega al navegador) ---- */
+
+async function placesCall(path, body) {
+  let res;
+  try {
+    res = await fetch(`/api/public/places/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin',
+    });
+  } catch { throw new Error('Sin conexión. Revisa tu internet.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'No pudimos buscar la dirección. Toca el mapa.'), { status: res.status });
+  return data;
+}
+
+/** Token de sesión: agrupa las sugerencias y el lugar elegido en una sola búsqueda (así cobra Google). */
+export const newPlacesSession = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`.replace(/\D/g, '')).slice(0, 36);
+export const placesSuggest = (q, session) => placesCall('autocomplete', { q, session }).then((d) => d.results || []);
+export const placeLocation = (id, session) => placesCall('details', { id, session });
+
 export async function reverseAddress({ lat, lng }) {
   try {
     const params = new URLSearchParams({ format: 'jsonv2', lat, lon: lng, zoom: '18', addressdetails: '1', 'accept-language': 'es' });

@@ -4,6 +4,7 @@ import { buildOrder, createOrder, getOrderByToken, publicOrder, activeZones, for
 import { quoteDelivery, parsePoint } from '../distance.js';
 import { catalogWithStock } from '../inventory.js';
 import { livePromos } from '../promos.js';
+import { placesEnabled, autocomplete as placesAutocomplete, details as placeDetails } from '../places.js';
 import { notifyNewOrder } from '../notify.js';
 import { HttpError, rateLimit, settle, baseUrlOf } from '../util.js';
 
@@ -21,6 +22,7 @@ export async function menuPayload() {
   const [s, rawCat] = await Promise.all([getSettings(), getCatalog()]);
   const cat = await catalogWithStock(rawCat, s); // lo agotado en inventario no se muestra (si está activado)
   const settings = Object.fromEntries(PUBLIC_KEYS.map((k) => [k, s[k]]));
+  settings.address_search = placesEnabled(s) ? 'google' : 'osm';
 
   const categories = cat.categories.filter((c) => c.active).sort(bySort).map(({ id, name }) => ({ id, name }));
   const groups = {};
@@ -101,6 +103,21 @@ r.post('/delivery-quote', rateLimit({ windowMs: 10 * 60_000, max: 60, message: '
   if (!byDistance(s)) throw new HttpError(400, 'El envío no se calcula por distancia');
   res.set('Cache-Control', 'no-store');
   res.json(await quoteDelivery(req.body, s));
+});
+
+// Buscador de direcciones (Google Places). La clave se queda en el servidor.
+const placesLimit = rateLimit({ windowMs: 10 * 60_000, max: 120, message: 'Demasiadas búsquedas. Espera un momento o toca el mapa.' });
+r.post('/places/autocomplete', placesLimit, async (req, res) => {
+  const s = await getSettings();
+  if (!placesEnabled(s)) throw new HttpError(404, 'Buscador no configurado');
+  res.set('Cache-Control', 'no-store');
+  res.json({ results: await placesAutocomplete(s, req.body || {}) });
+});
+r.post('/places/details', placesLimit, async (req, res) => {
+  const s = await getSettings();
+  if (!placesEnabled(s)) throw new HttpError(404, 'Buscador no configurado');
+  res.set('Cache-Control', 'no-store');
+  res.json(await placeDetails(s, req.body || {}));
 });
 
 r.post('/orders', rateLimit({ windowMs: 10 * 60_000, max: 15, message: 'Has enviado muchos pedidos seguidos. Intenta en unos minutos o escríbenos por WhatsApp.' }), async (req, res) => {
