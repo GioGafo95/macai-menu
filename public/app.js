@@ -2,6 +2,7 @@ import { $, $$, esc, money, setCurrency, api, toast, store, emojiFor, toppingsTe
 import { createMap, searchAddress, reverseAddress, currentPosition, newPlacesSession, placesSuggest, placeLocation } from './map.js';
 import { productArt, palette } from './art.js';
 import { activeSeason, applySeason, seasonHero, decorateHero } from './season.js';
+import { initInstall, offerInstall } from './install.js';
 
 // Modo mesero (/mesero/): la misma página, pero el personal captura el pedido del cliente.
 const STAFF = document.body.dataset.mode === 'mesero';
@@ -1677,3 +1678,8 @@ if (STAFF) {
 }
 
 init();
+// Clientes (no meseros): la página se puede instalar como app; a quien ya pidió antes se le ofrece
+if (!STAFF) {
+  initInstall();
+  if (store.get(LAST_ORDER_KEY)) offerInstall('Pide otra vez en dos toques desde tu pantalla de inicio.', 8000);
+}

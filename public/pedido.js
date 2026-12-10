@@ -1,4 +1,5 @@
 import { $, esc, money, setCurrency, api, toast, toppingsText } from './common.js';
+import { initInstall, offerInstall } from './install.js';
 
 const params = new URLSearchParams(location.search);
 const token = params.get('t');
@@ -200,3 +201,5 @@ async function enablePush() {
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 load();
+initInstall();
+offerInstall('Sigue tu pedido y vuelve a pedir en dos toques desde tu pantalla de inicio.', 4000);

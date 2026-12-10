@@ -19,13 +19,14 @@ const POLL_MS = 10_000;
 
 let settings = {};
 let ME = { role: 'admin' }; // usuario con sesión: { name, role: admin | cajero | cocina }
-const ROLE_TABS = { cajero: ['orders', 'kitchen', 'reports'], cocina: ['kitchen', 'orders'] };
+const ROLE_TABS = { cajero: ['home', 'orders', 'kitchen', 'reports'], cocina: ['kitchen', 'orders'] };
 const ROLE_SECTIONS = { cajero: { reports: ['cash', 'customers', 'drivers'] } };
 const can = (tabName) => ME.role === 'admin' || (ROLE_TABS[ME.role] || []).includes(tabName);
 
 /** Oculta lo que el rol del empleado no puede usar. */
 function applyRole() {
-  $$('#tabs button[data-tab]').forEach((b) => b.classList.toggle('hidden', !can(b.dataset.tab)));
+  $$('#tabs button[data-tab]').forEach((b) => b.classList.toggle('hidden', b.dataset.tab !== 'more' && !can(b.dataset.tab)));
+  layoutTabs();
   $('#store-open')?.closest('.switch')?.classList.toggle('hidden', ME.role !== 'admin');
   $('#store-open-label')?.classList.toggle('hidden', ME.role !== 'admin');
   $('#top-name').textContent = ME.role === 'admin' && !ME.id ? 'Panel' : `${ME.name} · ${ME.role_label || ME.role}`;
@@ -89,7 +90,7 @@ async function showApp() {
   ME = await A('/me').catch(() => ({ role: 'admin' }));
   applyRole();
   updateSoundBtn();
-  setTab(location.hash.replace('#', '') || (ME.role === 'cocina' ? 'kitchen' : 'orders'));
+  setTab(location.hash.replace('#', '') || (ME.role === 'cocina' ? 'kitchen' : 'home'));
   startPolling();
   refreshInvBadge();
 }
@@ -139,6 +140,7 @@ const sectionOf = (t) => {
 const setSection = (t, s) => store.set(`adm_sec_${t}`, s);
 const renderSettingsSection = () => (sectionOf('settings') === 'delivery' ? renderDelivery() : renderSettings());
 const TABS = {
+  home: renderHome,
   orders: renderOrders,
   menu: () => ({ toppings: renderToppings, promos: renderPromos, coupons: renderCoupons }[sectionOf('menu')] || renderMenu)(),
   inventory: () => renderInventory(),
@@ -162,12 +164,12 @@ function setTab(name, section) {
   const [base, sub] = String(name).split('/');
   name = base;
   section ||= sub;
-  if (!TABS[name] || !can(name)) name = can('orders') ? 'orders' : 'kitchen';
+  if (!TABS[name] || !can(name)) name = can('home') ? 'home' : can('orders') ? 'orders' : 'kitchen';
   if (section && SECTIONS[name]?.some(([k]) => k === section)) setSection(name, section);
   tab = name;
   const sec = sectionOf(name);
   history.replaceState(null, '', `#${name}${sec ? `/${sec}` : ''}`);
-  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name || (b.dataset.tab === 'more' && moreTabs().includes(name))));
   if (name === 'orders') clearNewAlert();
   drawSubnav();
   view.innerHTML = '<div class="spinner"></div>';
@@ -178,7 +180,8 @@ function setTab(name, section) {
 }
 $('#tabs').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
-  if (b) setTab(b.dataset.tab);
+  if (b?.dataset.tab === 'more') openMoreSheet();
+  else if (b) setTab(b.dataset.tab);
 });
 $('#subnav').addEventListener('click', (e) => {
   const b = e.target.closest('[data-sec]');
@@ -260,6 +263,7 @@ function updateBadge(active) {
   const b = $('#new-badge');
   b.textContent = n;
   b.classList.toggle('hidden', n === 0);
+  syncMoreBadge();
 }
 
 async function poll() {
@@ -270,6 +274,7 @@ async function poll() {
     knownIds = new Set([...(knownIds || []), ...data.map((o) => o.id)]);
     if (fresh.length) newOrderAlert(fresh);
     if (tab === 'kitchen' && !document.querySelector('.sheet-backdrop')) drawKitchen(data, fresh.map((o) => o.id));
+    if (tab === 'home') refreshHomeLive(data);
     if (tab === 'orders' && (fresh.length || orderView === 'active') && !document.querySelector('.sheet-backdrop')) {
       if (orderView === 'active') renderOrderList(data, fresh.map((o) => o.id));
       else if (fresh.length) refreshOrders();
@@ -285,6 +290,172 @@ function startPolling() {
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && pollTimer) { poll(); if (tab === 'orders') clearNewAlert(); }
+});
+
+/* ================================= Inicio ================================= */
+
+const TAB_ORDER = ['home', 'orders', 'kitchen', 'menu', 'inventory', 'reports', 'settings'];
+const TAB_INFO = { home: ['🏠', 'Inicio'], orders: ['📋', 'Pedidos'], kitchen: ['👩‍🍳', 'Cocina'], menu: ['🥗', 'Menú'], inventory: ['📦', 'Inventario'], reports: ['📊', 'Estadísticas'], settings: ['⚙️', 'Ajustes'] };
+/** En el celular la barra de abajo muestra 4 pestañas + "Más" (el resto va en una hoja). */
+const moreTabs = () => { const list = TAB_ORDER.filter(can); return list.length > 5 ? list.slice(4) : []; };
+
+function layoutTabs() {
+  const more = moreTabs();
+  $$('#tabs button[data-tab]').forEach((b) => b.classList.toggle('in-more', more.includes(b.dataset.tab)));
+  $('#tabs').classList.toggle('has-more', more.length > 0);
+  $$('#tabs .nav-group').forEach((g) => g.classList.toggle('hidden', ME.role !== 'admin'));
+  syncMoreBadge();
+}
+function syncMoreBadge() {
+  const n = $$('#tabs button.in-more .badge:not(.hidden)').reduce((a, b) => a + (Number(b.textContent) || 0), 0);
+  const el = $('#more-badge');
+  if (!el) return;
+  el.textContent = n;
+  el.classList.toggle('hidden', !n);
+}
+
+function openMoreSheet() {
+  const badgeOf = (t) => $(`#tabs button[data-tab="${t}"] .badge:not(.hidden)`)?.textContent;
+  const sheet = openSheet(`
+    <div class="sheet-title"><h2>Más opciones</h2><button class="icon-btn" data-close aria-label="Cerrar">×</button></div>
+    <div class="sheet-body">
+      <div class="more-list">${moreTabs().map((t) => `
+        <button class="more-item${t === tab ? ' active' : ''}" data-go="${t}">
+          <span aria-hidden="true">${TAB_INFO[t][0]}</span><b>${TAB_INFO[t][1]}</b>${badgeOf(t) ? `<em class="badge">${esc(badgeOf(t))}</em>` : '<i></i>'}
+          <small>${esc((SECTIONS[t] || []).map(([, l]) => l.replace(/^\S+\s/, '')).join(' · '))}</small>
+        </button>`).join('')}
+      </div>
+      <div class="more-extra">
+        <button class="btn btn-ghost" data-more-sound>${soundOn ? '🔔 Sonido activado' : '🔕 Activar sonido'}</button>
+        <button class="btn btn-ghost" data-more-logout>Cerrar sesión</button>
+      </div>
+    </div>`);
+  $$('[data-go]', sheet).forEach((b) => b.addEventListener('click', () => { closeSheet(); setTab(b.dataset.go); }));
+  $('[data-more-sound]', sheet).addEventListener('click', () => { closeSheet(); $('#sound-btn').click(); });
+  $('[data-more-logout]', sheet).addEventListener('click', () => { closeSheet(); $('#logout').click(); });
+}
+
+const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches'; };
+const LIVE = [['nuevo', '🆕', 'Nuevos'], ['preparando', '👩‍🍳', 'Preparando'], ['listo', '✅', 'Listos'], ['en_camino', '🛵', 'En camino']];
+
+function homeLiveHtml(active) {
+  const count = (s) => active.filter((o) => o.status === s).length;
+  const sched = active.filter((o) => o.scheduled_for && Date.parse(o.scheduled_for) > Date.now()).length;
+  const unpaid = active.filter((o) => !o.paid).length;
+  return `<div class="live-grid">${LIVE.map(([s, i, l]) => `
+      <button class="live-tile s-${s}${count(s) ? '' : ' zero'}" data-go-orders="${s}" aria-label="${l}: ${count(s)}">
+        <span aria-hidden="true">${i}</span><strong>${count(s)}</strong><small>${l}</small></button>`).join('')}</div>
+    <p class="muted small live-foot">${active.length
+      ? `${active.length} pedido${active.length === 1 ? '' : 's'} en curso${sched ? ` · ⏰ ${sched} programado${sched === 1 ? '' : 's'}` : ''}${unpaid ? ` · ${unpaid} sin pagar` : ''} · toca un cuadro para verlos`
+      : 'Sin pedidos en curso. Los nuevos suenan y aparecen aquí solos.'}</p>`;
+}
+function refreshHomeLive(active) {
+  const el = $('#home-live');
+  if (el) el.innerHTML = homeLiveHtml(active);
+}
+
+/** Comparación contra el mismo día de la semana pasada, a la misma hora. */
+function vsLastWeek(now, before) {
+  if (!before) return `<small class="muted">${now ? 'primer registro para comparar' : '&nbsp;'}</small>`;
+  const p = Math.round(((now - before) / before) * 100);
+  const wd = new Date().toLocaleDateString('es-MX', { weekday: 'long' });
+  return `<small class="${p >= 0 ? 'good' : 'warn'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}% vs. el ${wd} pasado</small>`;
+}
+
+async function renderHome() {
+  const isAdmin = ME.role === 'admin';
+  const today = ymdLocal();
+  const t0 = new Date(startOfToday());
+  const wk = 7 * 86_400_000;
+  const [act, sNow, sBefore, sales, inv] = await Promise.allSettled([
+    A('/orders?view=active'),
+    A(`/summary?from=${encodeURIComponent(t0.toISOString())}`),
+    A(`/summary?from=${encodeURIComponent(new Date(t0 - wk).toISOString())}&to=${encodeURIComponent(new Date(Date.now() - wk).toISOString())}`),
+    isAdmin ? A(`/reports/sales?from=${shiftYmd(today, -6)}&to=${today}`) : null,
+    isAdmin ? A('/inventory') : null,
+  ]);
+  const val = (r) => (r.status === 'fulfilled' ? r.value : null);
+  const active = val(act)?.data || [];
+  const s = val(sNow) || {};
+  const b = val(sBefore) || {};
+  const week = val(sales);
+  const invData = val(inv);
+  if (val(act)) updateBadge(active);
+  const open = settings.store_open === '1';
+
+  const refill = (invData?.items || []).filter((i) => i.active !== false && i.status !== 'ok').sort((x, y) => urgency(x) - urgency(y));
+  if (invData) updateInvBadge(refill.length);
+  const topMax = Math.max(1, ...(week?.products || []).map((p) => p.total));
+  const shortcuts = isAdmin
+    ? [['🧾', 'Tomar un pedido', '/mesero/'], ['💵', 'Corte de caja', 'reports/cash'], ['📥', 'Registrar compra', 'inventory/purchases'],
+      ['🥗', 'Productos y precios', 'menu/products'], ['🏷️', 'Promos', 'menu/promos'], ['🎟️', 'Cupones', 'menu/coupons']]
+    : [['🧾', 'Tomar un pedido', '/mesero/'], ['💵', 'Corte de caja', 'reports/cash'], ['👥', 'Clientes', 'reports/customers'], ['🛵', 'Repartidores', 'reports/drivers']];
+
+  view.innerHTML = `
+    <div class="home-hello">
+      <h2>${greet()}${ME.id ? `, ${esc(String(ME.name).split(' ')[0])}` : ''} 👋</h2>
+      <p class="muted">${esc(prettyDay(today))} · ${open ? '🟢 Recibiendo pedidos' : '🔴 Tienda cerrada: no se aceptan pedidos'}</p>
+    </div>
+    <div id="push-nudge"></div>
+    <h3 class="section-label">Ahora mismo</h3>
+    <div id="home-live">${homeLiveHtml(active)}</div>
+    <h3 class="section-label">Hoy</h3>
+    <div class="stats">
+      <div class="stat"><small>Ventas</small><strong>${money(s.total || 0)}</strong>${vsLastWeek(s.total || 0, b.total || 0)}</div>
+      <div class="stat"><small>Pedidos</small><strong>${s.orders || 0}</strong>${vsLastWeek(s.orders || 0, b.orders || 0)}</div>
+      <div class="stat"><small>Ticket promedio</small><strong>${money(s.average_ticket || 0)}</strong><small class="muted">por pedido</small></div>
+      <button class="stat stat-btn" data-go-orders="unpaid" data-view="today"><small>Por cobrar</small><strong>${money(s.unpaid_total || 0)}</strong><small class="muted">${s.unpaid_total ? 'toca para ver cuáles' : 'todo cobrado ✓'}</small></button>
+    </div>
+    <div class="home-grid">
+      ${week ? `
+      <div class="panel">
+        <div class="panel-head"><h3>Últimos 7 días</h3><button class="link-btn" data-go="reports/sales">Ver estadísticas ›</button></div>
+        <p class="home-big">${money(week.total)} <small class="muted">· ${week.orders} pedidos</small></p>
+        ${week.change.total == null ? '' : `<small class="${week.change.total >= 0 ? 'good' : 'warn'}">${week.change.total >= 0 ? '▲' : '▼'} ${Math.abs(week.change.total)}% vs. los 7 días anteriores</small>`}
+        ${barChart(week.by_day, { label: (d) => WD_SHORT[new Date(`${d.date}T12:00:00`).getDay()], value: (d) => d.total, tip: (d) => `${prettyDay(d.date, { weekday: 'short', day: 'numeric', month: 'short' })}: ${money(d.total)} · ${d.orders} pedido${d.orders === 1 ? '' : 's'}` })}
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>Lo más vendido (7 días)</h3></div>
+        ${week.products.length ? `<ul class="top-list">${week.products.slice(0, 5).map((p) => `
+          <li><span>${esc(p.name)}</span><b>${p.quantity} · ${money(p.total)}</b><span class="meter"><i style="width:${Math.round((p.total / topMax) * 100)}%"></i></span></li>`).join('')}</ul>`
+          : '<p class="muted">Aún no hay ventas esta semana.</p>'}
+      </div>` : ''}
+      ${invData ? `
+      <div class="panel">
+        <div class="panel-head"><h3>Inventario por rellenar</h3><button class="link-btn" data-go="inventory/stock">Ver inventario ›</button></div>
+        ${!invData.items.length ? '<p class="muted">Agrega tus ingredientes en Inventario para saber qué comprar.</p>'
+          : refill.length ? `<ul class="top-list inv-mini">${refill.slice(0, 6).map((i) => `
+            <li><span>${esc(i.name)}</span><span class="inv-chip s-${i.status}">${INV_STATUS[i.status]}</span></li>`).join('')}</ul>
+            ${refill.length > 6 ? `<p class="muted small">y ${refill.length - 6} más</p>` : ''}`
+          : '<p>✅ Todo en orden: no falta nada.</p>'}
+      </div>` : ''}
+      <div class="panel">
+        <div class="panel-head"><h3>Atajos</h3></div>
+        <div class="shortcuts">${shortcuts.map(([i, l, go]) => (go.startsWith('/')
+          ? `<a class="shortcut" href="${go}" target="_blank" rel="noopener"><span aria-hidden="true">${i}</span>${l}</a>`
+          : `<button class="shortcut" data-go="${go}"><span aria-hidden="true">${i}</span>${l}</button>`)).join('')}
+          ${isAdmin ? '<button class="shortcut" data-copy-menu><span aria-hidden="true">🔗</span>Copiar link del menú</button>' : ''}
+        </div>
+      </div>
+    </div>`;
+  $('[data-copy-menu]', view)?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(location.origin + '/'); toast('✓ Link del menú copiado'); } catch { toast(location.origin + '/'); }
+  });
+  pushNudge($('#push-nudge', view));
+}
+
+// Botones que llevan a otra pestaña (Inicio, hoja "Más") o a Pedidos ya filtrado por estado
+view.addEventListener('click', (e) => {
+  const o = e.target.closest('[data-go-orders]');
+  if (o) {
+    orderView = o.dataset.view || 'active';
+    store.set('adm_order_view', orderView);
+    orderStatus = o.dataset.goOrders;
+    setTab('orders');
+    return;
+  }
+  const g = e.target.closest('[data-go]');
+  if (g && tab === 'home') setTab(g.dataset.go);
 });
 
 /* ================================= Pedidos ================================= */
@@ -311,15 +482,25 @@ async function renderOrders() {
           `<button class="chip${orderView === k ? ' active' : ''}" data-view="${k}">${l}</button>`).join('')}
       </div>
     </div>
-    <div class="stats" id="stats"></div>
+    <div class="order-tools">
+      <input class="input" type="search" id="order-q" placeholder="🔍 Buscar por nombre, teléfono, dirección o # de pedido" value="${esc(orderQuery)}" autocomplete="off">
+      <div class="filters" id="status-filter" role="group" aria-label="Filtrar por estado"></div>
+    </div>
     <div id="order-list"><div class="spinner"></div></div>`;
+  $('#order-q', view).addEventListener('input', (e) => { orderQuery = e.target.value; renderOrderList(lastOrders); });
+  $('#status-filter', view).addEventListener('click', (e) => {
+    const c = e.target.closest('[data-st]');
+    if (!c) return;
+    orderStatus = c.dataset.st;
+    renderOrderList(lastOrders);
+  });
   $$('[data-view]', view).forEach((b) => b.addEventListener('click', () => {
     orderView = b.dataset.view;
     store.set('adm_order_view', orderView);
     $$('[data-view]', view).forEach((x) => x.classList.toggle('active', x === b));
     refreshOrders();
   }));
-  await Promise.all([refreshOrders(), refreshStats()]);
+  await refreshOrders();
   pushNudge($('#push-nudge', view));
 }
 
@@ -341,9 +522,38 @@ async function refreshOrders() {
   renderOrderList(data);
 }
 
+let orderStatus = 'all';
+let orderQuery = '';
+let lastOrders = [];
+const ORDER_FILTERS = [['all', 'Todos'], ['nuevo', 'Nuevos'], ['preparando', 'Preparando'], ['listo', 'Listos'], ['en_camino', 'En camino'],
+  ['entregado', 'Entregados'], ['cancelado', 'Cancelados'], ['unpaid', 'Sin pagar']];
+const matchStatus = (o, k) => k === 'all' || (k === 'unpaid' ? !o.paid && o.status !== 'cancelado' : o.status === k);
+
+function drawStatusFilter(orders) {
+  const el = $('#status-filter');
+  if (!el) return;
+  el.innerHTML = ORDER_FILTERS.map(([k, l]) => {
+    const n = orders.filter((o) => matchStatus(o, k)).length;
+    if (k !== 'all' && !n && orderStatus !== k) return '';
+    return `<button class="chip${orderStatus === k ? ' active' : ''}" data-st="${k}">${l} <b>${n}</b></button>`;
+  }).join('');
+}
+
 function renderOrderList(orders, flashIds = []) {
   const el = $('#order-list');
   if (!el) return;
+  lastOrders = orders;
+  drawStatusFilter(orders);
+  const q = fold(orderQuery.trim().replace(/^#/, ''));
+  const shown = orders.filter((o) => matchStatus(o, orderStatus)
+    && (!q || fold(`${o.id} ${o.customer?.name} ${o.customer?.phone} ${o.address || ''} ${o.table ? `mesa ${o.table}` : ''}`).includes(q)));
+  if (orders.length && !shown.length) {
+    el.innerHTML = `<div class="panel empty"><div class="big">🔍</div><p>Ningún pedido coincide con el filtro.</p>
+      <button class="btn btn-ghost btn-sm" data-clear-filter>Quitar filtros</button></div>`;
+    $('[data-clear-filter]', el).addEventListener('click', () => { orderStatus = 'all'; orderQuery = ''; const i = $('#order-q'); if (i) i.value = ''; renderOrderList(lastOrders); });
+    return;
+  }
+  orders = shown;
   if (!orders.length) {
     el.innerHTML = `<div class="panel empty"><div class="big">${orderView === 'active' ? '😌' : '📭'}</div>
       <p>${orderView === 'active' ? 'No hay pedidos activos. Los nuevos aparecerán aquí automáticamente.' : 'No hay pedidos en este periodo.'}</p></div>`;

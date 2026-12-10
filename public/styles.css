@@ -637,3 +637,15 @@ button.promo:active { transform: scale(.985); }
 .receipt-btn { cursor: pointer; }
 .receipt-btn.loading { opacity: .6; pointer-events: none; }
 .choice[disabled] { opacity: .45; cursor: not-allowed; }
+/* Aviso para instalar la app (página de pedidos y panel) */
+.install-banner { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 950;
+  width: min(520px, calc(100vw - 24px)); display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; align-items: center;
+  padding: 12px 14px; border-radius: 16px; background: #fff; color: #12304a; box-shadow: 0 14px 34px -10px rgba(18, 48, 74, .45);
+  animation: install-in .3s ease; }
+.install-banner img { border-radius: 11px; }
+.install-banner b { display: block; }
+.install-banner span { display: block; font-size: .85rem; opacity: .8; }
+.install-close { border: 0; background: none; color: inherit; opacity: .6; font-size: 1rem; cursor: pointer; padding: 6px; }
+@keyframes install-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+@media (prefers-reduced-motion: reduce) { .install-banner { animation: none; } }
+button.topbar-link { border: 0; cursor: pointer; font-family: inherit; }
