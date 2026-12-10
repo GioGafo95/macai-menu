@@ -23,6 +23,7 @@ new MacaiStack(app, 'Macai-qa', {
   env,
   envName: 'qa',
   adminPassword: process.env.ADMIN_PASSWORD,
+  alertEmail: process.env.ALERT_EMAIL || app.node.tryGetContext('alertEmail'),
   description: 'Macai Bowls - ambiente QA',
   ...domainFor('qa'),
 });
@@ -31,6 +32,7 @@ new MacaiStack(app, 'Macai-prod', {
   env,
   envName: 'prod',
   adminPassword: process.env.ADMIN_PASSWORD,
+  alertEmail: process.env.ALERT_EMAIL || app.node.tryGetContext('alertEmail'),
   description: 'Macai Bowls - produccion',
   terminationProtection: true,
   ...domainFor('prod'),

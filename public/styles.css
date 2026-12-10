@@ -626,3 +626,14 @@ button.promo:active { transform: scale(.985); }
 .review-card .stars { color: #f5b301; font-size: 1.6rem; letter-spacing: 4px; }
 .review-card h2 { margin: 4px 0; }
 .loyalty-win { background: var(--orange-soft); border: 2px solid var(--orange); }
+
+/* ---------- Programados, avisos y comprobante ---------- */
+.scheduled-card { background: var(--cyan-soft); border: 2px solid var(--cyan); }
+.push-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.push-card > div { display: grid; gap: 2px; }
+.push-card .btn { flex: none; }
+.receipt-box { margin-top: 12px; display: grid; gap: 8px; }
+.receipt-ok { background: var(--leaf-soft); color: #1d5f37; padding: 10px 12px; border-radius: 12px; font-size: .92rem; }
+.receipt-btn { cursor: pointer; }
+.receipt-btn.loading { opacity: .6; pointer-events: none; }
+.choice[disabled] { opacity: .45; cursor: not-allowed; }

@@ -3,6 +3,7 @@ import { getSettings } from './data.js';
 import { formatOrderText, STATUS_LABELS } from './orders.js';
 import { money } from './util.js';
 import { sendPush } from './push.js';
+import { notifyCustomer } from './customer-notify.js';
 
 const TIMEOUT = 10_000;
 
@@ -137,6 +138,7 @@ function orderPush(order, s) {
 }
 
 export async function notifyOrderUpdated(order) {
+  await notifyCustomer(order.id).catch((e) => console.error(`[aviso cliente] pedido #${order.id}: ${e.message}`));
   const s = await getSettings();
   if (!s.webhook_url) return;
   try {
@@ -157,6 +159,12 @@ export async function sendTest() {
   // sendPush devuelve null si ningún celular tiene activados los avisos: no cuenta como canal
   const results = (await runAll(tasks)).filter((r) => !r.ok || r.channel);
   return results.length ? results : [{ ok: false, error: 'No hay ningún canal configurado todavía.' }];
+}
+
+/** Llegó el comprobante de una transferencia: aviso al panel. */
+export async function notifyReceipt(order) {
+  await sendPush({ title: `🧾 Comprobante · pedido #${order.id}`, body: `${order.customer?.name || ''} subió su comprobante de transferencia. Revísalo y márcalo como pagado.`, url: '/admin/#orders', tag: `recibo-${order.id}` })
+    .catch((e) => console.error(`[comprobante] pedido #${order.id}: ${e.message}`));
 }
 
 /** Aviso de inventario bajo (sin llamada telefónica: solo mensajes). */

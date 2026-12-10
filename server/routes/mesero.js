@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getSettings, getCatalog } from '../data.js';
-import { requireStaff, verifyPassword, verifyWaiterPassword, setWaiterCookie, clearWaiterCookie, setSessionCookie } from '../auth.js';
+import { requireStaff, verifyPassword, verifyWaiterPassword, setWaiterCookie, clearWaiterCookie, setSessionCookie, verifyUser, setUserCookie, clearUserCookie } from '../auth.js';
 import { buildOrder, createOrder, parseOrderDate, listOrders, updateOrder, getOrder, byDistance, ACTIVE_STATUSES } from '../orders.js';
 import { quoteDelivery, parsePoint } from '../distance.js';
 import { notifyNewOrder, notifyOrderUpdated } from '../notify.js';
@@ -18,6 +18,13 @@ const r = Router();
 
 r.post('/login', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' }), async (req, res) => {
   const pw = str(req.body?.password, 200);
+  const user = str(req.body?.user, 40);
+  if (user) {
+    const u = await verifyUser(user, pw);
+    if (!u) throw new HttpError(401, 'Usuario o contraseña incorrectos');
+    await setUserCookie(req, res, u);
+    return res.json({ ok: true, role: u.role === 'admin' ? 'admin' : 'mesero', name: u.name });
+  }
   if (await verifyWaiterPassword(pw)) {
     await setWaiterCookie(req, res);
     return res.json({ ok: true, role: 'mesero' });
@@ -32,6 +39,7 @@ r.post('/login', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiado
 
 r.post('/logout', (req, res) => {
   clearWaiterCookie(res);
+  clearUserCookie(res);
   res.json({ ok: true });
 });
 

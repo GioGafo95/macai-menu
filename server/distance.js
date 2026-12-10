@@ -47,6 +47,29 @@ export function haversineKm(a, b) {
 
 const OSRM_URL = process.env.OSRM_URL || 'https://router.project-osrm.org';
 
+/** Distancia por calle con Google (Routes API), igual a la de Google Maps. null si no hay clave o falla. */
+async function googleRoadKm(from, to, key) {
+  if (!key) return null;
+  try {
+    const point = (p) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } });
+    const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      method: 'POST',
+      signal: AbortSignal.timeout(4000),
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'routes.distanceMeters' },
+      body: JSON.stringify({ origin: point(from), destination: point(to), travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE' }),
+    });
+    if (!res.ok) {
+      console.error(`[distancia] Google Routes HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      return null;
+    }
+    const meters = (await res.json())?.routes?.[0]?.distanceMeters;
+    return Number.isFinite(meters) ? meters / 1000 : null;
+  } catch (e) {
+    console.error(`[distancia] Google Routes: ${e.message}`);
+    return null;
+  }
+}
+
 /** Distancia en km manejando por calle; null si el servicio no responde. */
 async function roadKm(from, to) {
   if (process.env.OSRM_URL === 'off') return null;
@@ -64,7 +87,7 @@ async function roadKm(from, to) {
 
 /**
  * Cotiza el envío a un punto.
- * → { distance_km, fee, available, max_km, method: 'ruta' | 'aprox', message? }
+ * → { distance_km, fee, available, max_km, method: 'google' | 'ruta' | 'aprox', message? }
  */
 export async function quoteDelivery(point, s) {
   const origin = storeLocation(s);
@@ -78,7 +101,11 @@ export async function quoteDelivery(point, s) {
 
   // Muy lejos: ni siquiera consultamos la ruta
   let km = null, method = 'ruta';
-  if (straight <= max_km * 1.5 + 1) km = await roadKm(origin, to);
+  if (straight <= max_km * 1.5 + 1) {
+    km = await googleRoadKm(origin, to, (s.google_maps_key || '').trim());
+    if (km != null) method = 'google';
+    else km = await roadKm(origin, to);
+  }
   if (km == null) { km = straight * 1.3; method = 'aprox'; }
 
   const distance_km = Math.round(km * 10) / 10; // los repartidores cobran por rangos de 0.1 km

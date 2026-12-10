@@ -6,6 +6,16 @@ import publicRoutes from './routes/public.js';
 import adminRoutes from './routes/admin.js';
 import apiV1 from './routes/apiV1.js';
 import meseroRoutes from './routes/mesero.js';
+import { sendPush } from './push.js';
+
+// Aviso push al panel cuando hay errores del servidor (máximo uno cada 15 min para no saturar)
+let lastAlert = 0;
+function alertAdmin(req, err) {
+  if (Date.now() - lastAlert < 15 * 60_000) return;
+  lastAlert = Date.now();
+  sendPush({ title: '⚠️ Error en la app de pedidos', body: `${req.method} ${req.originalUrl.split('?')[0]}: ${String(err?.message || err).slice(0, 120)}`, url: '/admin/', tag: 'error-servidor' })
+    .catch(() => {});
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -84,7 +94,9 @@ export function createApp({ serveStatic = true } = {}) {
     if (err.type === 'entity.parse.failed') message = 'El cuerpo de la petición no es JSON válido';
     if (err.code === 'LIMIT_FILE_SIZE') { status = 400; message = 'La imagen pesa demasiado (máximo 5 MB)'; }
     if (status >= 500) {
-      console.error(err);
+      // La etiqueta [error-5xx] la cuenta una alarma de CloudWatch; además avisa al celular del admin
+      console.error(`[error-5xx] ${req.method} ${req.originalUrl.split('?')[0]}`, err);
+      alertAdmin(req, err);
       message = 'Ocurrió un error en el servidor. Intenta de nuevo.';
     }
     res.status(status).json({ error: message });

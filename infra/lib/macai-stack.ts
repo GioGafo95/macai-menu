@@ -10,6 +10,10 @@ import * as nodejs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
 
 const ROOT = path.join(__dirname, '..', '..');
 
@@ -20,6 +24,8 @@ export interface MacaiStackProps extends StackProps {
   /** Dominio propio (ej. pedidos.macai.com.mx). Requiere certificateArn de ACM en us-east-1, ya validado. */
   domainName?: string;
   certificateArn?: string;
+  /** Correo que recibe las alertas de errores (opcional; sin él las alarmas solo se ven en CloudWatch). */
+  alertEmail?: string;
 }
 
 /**
@@ -52,12 +58,16 @@ export class MacaiStack extends Stack {
       sortKey: { name: 'SK', type: dynamodb.AttributeType.STRING },
       billing: dynamodb.Billing.onDemand(),
       globalSecondaryIndexes: [gsi(1), gsi(2), gsi(3)],
-      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: isProd },
+      // Respaldo continuo: se puede restaurar la tabla a cualquier segundo de los últimos 35 días (cuesta centavos)
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true, recoveryPeriodInDays: isProd ? 35 : 7 },
       deletionProtection: isProd,
       removalPolicy: dataRemoval,
     });
 
     const uploadsBucket = new s3.Bucket(this, 'Uploads', {
+      // Fotos y comprobantes: en prod se guardan versiones, así una foto borrada o reemplazada se recupera (30 días)
+      versioned: isProd,
+      lifecycleRules: isProd ? [{ noncurrentVersionExpiration: Duration.days(30), abortIncompleteMultipartUploadAfter: Duration.days(3) }] : [],
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -201,6 +211,38 @@ function handler(event) {
       cacheControl: [s3deploy.CacheControl.fromString('public, max-age=0, must-revalidate')],
     });
 
+    /* ------------------------------ Alertas ------------------------------ */
+
+    // Un tema SNS: si hay correo configurado, llega ahí. Las alarmas también se ven en la consola de CloudWatch.
+    const alerts = new sns.Topic(this, 'Alerts', { displayName: `Macai ${props.envName}: alertas` });
+    if (props.alertEmail) alerts.addSubscription(new subs.EmailSubscription(props.alertEmail));
+    const notify = new cwActions.SnsAction(alerts);
+    const alarm = (id: string, metric: cloudwatch.IMetric, threshold: number, description: string, periods = 1) => {
+      const a = new cloudwatch.Alarm(this, id, {
+        metric, threshold, evaluationPeriods: periods, datapointsToAlarm: periods,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        alarmDescription: `${description} (${props.envName})`,
+      });
+      a.addAlarmAction(notify);
+      a.addOkAction(notify);
+      return a;
+    };
+
+    // Errores 500 de la API: el servidor escribe "[error-5xx]" en el log en cada uno
+    const errors5xx = new logs.MetricFilter(this, 'Api5xxFilter', {
+      logGroup,
+      filterPattern: logs.FilterPattern.literal('"[error-5xx]"'),
+      metricNamespace: 'Macai',
+      metricName: `Api5xx-${props.envName}`,
+      metricValue: '1',
+      defaultValue: 0,
+    });
+    alarm('Api5xxAlarm', errors5xx.metric({ period: Duration.minutes(5), statistic: 'Sum' }), 3, 'La API respondió 3 o más errores 500 en 5 minutos');
+    alarm('ApiCrashAlarm', api.metricErrors({ period: Duration.minutes(5), statistic: 'Sum' }), 2, 'La función de la API falló (se cayó) 2 o más veces en 5 minutos');
+    alarm('ApiThrottleAlarm', api.metricThrottles({ period: Duration.minutes(5), statistic: 'Sum' }), 1, 'AWS limitó la función de la API (demasiadas peticiones)');
+    alarm('ApiSlowAlarm', api.metricDuration({ period: Duration.minutes(5), statistic: 'p95' }), 8000, 'La API tarda más de 8 s (p95) por 15 minutos', 3);
+
     /* ------------------------------ Salidas ------------------------------ */
 
     const siteUrl = `https://${props.domainName && props.certificateArn ? props.domainName : distribution.distributionDomainName}`;
@@ -217,5 +259,6 @@ function handler(event) {
     new CfnOutput(this, 'MeseroUrl', { value: `${siteUrl}/mesero/`, description: 'Modo mesero (tomar pedidos)' });
     new CfnOutput(this, 'TableName', { value: table.tableName });
     new CfnOutput(this, 'FunctionName', { value: api.functionName });
+    new CfnOutput(this, 'AlertsTopic', { value: alerts.topicArn, description: 'Suscribe tu correo aquí si no pasaste alertEmail' });
   }
 }

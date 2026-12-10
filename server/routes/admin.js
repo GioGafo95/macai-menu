@@ -4,13 +4,14 @@ import {
   store, getSettings, updateSettings, getCatalog, mutateCatalog, nextSeq, bySort,
   EDITABLE_KEYS, PRIVATE_KEYS, randomKey,
 } from '../data.js';
-import { requireAdmin, verifyPassword, setSessionCookie, clearSessionCookie, changePassword, setWaiterPassword } from '../auth.js';
+import { requireAdmin, requireRole, verifyPassword, setSessionCookie, clearSessionCookie, changePassword, setWaiterPassword, verifyUser, setUserCookie, clearUserCookie, listUsers, saveUser, deleteUser, ROLES } from '../auth.js';
 import { listOrders, updateOrder, editOrder, getOrder, salesSummary, formatDriverText, STATUSES, ACTIVE_STATUSES } from '../orders.js';
 import { notifyOrderUpdated, sendTest } from '../notify.js';
 import { publicKey, subscribe, unsubscribe, subscriptionCount } from '../push.js';
 import { PROMO_THEMES, isPromoLive, promoCounter } from '../promos.js';
-import { cashReport, closeCash, cashHistory, salesReport, customersReport } from '../reports.js';
+import { cashReport, closeCash, cashHistory, salesReport, customersReport, driversReport } from '../reports.js';
 import { COUPON_TYPES, normCode } from '../coupons.js';
+import { normalizeHours } from '../hours.js';
 import { loyaltyOn, loyaltyMap, redeemReward, phoneKey } from '../loyalty.js';
 import { todayLocal } from '../purchases.js';
 import { parseTiers } from '../distance.js';
@@ -28,19 +29,44 @@ const find = (list, id) => list.find((x) => x.id === id);
 /* ------------------------------ Sesión ------------------------------ */
 
 r.post('/login', rateLimit({ windowMs: 15 * 60_000, max: 10, message: 'Demasiados intentos. Espera 15 minutos.' }), async (req, res) => {
-  if (!(await verifyPassword(str(req.body?.password, 200)))) throw new HttpError(401, 'Contraseña incorrecta');
+  const user = str(req.body?.user, 40);
+  const password = str(req.body?.password, 200);
+  if (user) {
+    // Empleado con usuario propio
+    const u = await verifyUser(user, password);
+    if (!u) throw new HttpError(401, 'Usuario o contraseña incorrectos');
+    if (u.role === 'mesero') throw new HttpError(403, 'Los meseros entran en /mesero/');
+    if (/(^|;\s*)macai_admin=/.test(req.headers.cookie || '')) clearSessionCookie(res);
+    await setUserCookie(req, res, u);
+    return res.json({ ok: true, role: u.role, name: u.name });
+  }
+  if (!(await verifyPassword(password))) throw new HttpError(401, 'Contraseña incorrecta');
+  // Solo si había sesión de empleado: así el primer Set-Cookie es la sesión (clientes simples leen solo ese)
+  if (/(^|;\s*)macai_user=/.test(req.headers.cookie || '')) clearUserCookie(res);
   await setSessionCookie(req, res);
-  res.json({ ok: true });
+  res.json({ ok: true, role: 'admin' });
 });
 
 r.post('/logout', (req, res) => {
   clearSessionCookie(res);
+  clearUserCookie(res);
   res.json({ ok: true });
 });
 
 r.use(requireAdmin);
+r.use(requireRole);
 
-r.get('/me', (req, res) => res.json({ ok: true }));
+r.get('/me', (req, res) => res.json({ ok: true, ...req.user, role_label: ROLES[req.user.role] }));
+
+/* ------------------------- Empleados (solo admin) ------------------------- */
+
+r.get('/drivers', async (req, res) => res.json((await getSettings()).drivers.split('\n').map((x) => x.trim()).filter(Boolean)));
+r.get('/reports/drivers', async (req, res) => res.json(await driversReport({ from: req.query.from ? String(req.query.from) : undefined, to: req.query.to ? String(req.query.to) : undefined })));
+
+r.get('/users', async (req, res) => res.json({ users: await listUsers(), roles: ROLES }));
+r.post('/users', async (req, res) => res.status(201).json(await saveUser(req.body || {})));
+r.put('/users/:id', async (req, res) => res.json(await saveUser(req.body || {}, idOf(req))));
+r.delete('/users/:id', async (req, res) => { await deleteUser(idOf(req)); res.json({ ok: true }); });
 
 r.use('/inventory', inventoryRoutes);
 
@@ -523,7 +549,7 @@ r.get('/reports/customers', async (req, res) => {
 
 // Editar los datos del pedido (cliente, entrega, pago, envío, notas, fecha)
 r.put('/orders/:id', async (req, res) => {
-  const order = await editOrder(idOf(req), req.body || {});
+  const order = await editOrder(idOf(req), req.body || {}, { cat: await getCatalog() });
   await settle(notifyOrderUpdated(order), 'webhook');
   res.json(withDriver(order, await getSettings()));
 });
@@ -540,7 +566,14 @@ const publicView = (s) => {
   return s;
 };
 
-r.get('/settings', async (req, res) => res.json(publicView(await getSettings())));
+r.get('/settings', async (req, res) => {
+  const s = publicView(await getSettings());
+  if (req.user?.role !== 'admin') {
+    // Cajero / cocina: solo lo necesario para ver pedidos (sin claves ni integraciones)
+    for (const k of Object.keys(s)) if (/^(api_key|webhook_url|google_maps_key|notify_)/.test(k)) delete s[k];
+  }
+  res.json(s);
+});
 
 r.put('/settings', async (req, res) => {
   const b = req.body || {};
@@ -558,6 +591,7 @@ r.put('/settings', async (req, res) => {
     patch.delivery_tiers = parseTiers(patch.delivery_tiers, { strict: true }).map((t) => `${t.km} = ${t.fee}`).join('\n');
   }
   if (patch.delivery_mode !== undefined && !['distance', 'zones'].includes(patch.delivery_mode)) patch.delivery_mode = 'distance';
+  if (patch.open_hours !== undefined) patch.open_hours = normalizeHours(patch.open_hours);
   for (const k of ['store_lat', 'store_lng']) {
     if (patch[k] === undefined) continue;
     const n = Number(patch[k]);

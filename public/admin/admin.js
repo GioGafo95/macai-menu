@@ -18,6 +18,18 @@ const NEXT_LABEL = { preparando: '👩‍🍳 Preparar', listo: '✅ Listo', en_
 const POLL_MS = 10_000;
 
 let settings = {};
+let ME = { role: 'admin' }; // usuario con sesión: { name, role: admin | cajero | cocina }
+const ROLE_TABS = { cajero: ['orders', 'kitchen', 'reports'], cocina: ['kitchen', 'orders'] };
+const ROLE_SECTIONS = { cajero: { reports: ['cash', 'customers', 'drivers'] } };
+const can = (tabName) => ME.role === 'admin' || (ROLE_TABS[ME.role] || []).includes(tabName);
+
+/** Oculta lo que el rol del empleado no puede usar. */
+function applyRole() {
+  $$('#tabs button[data-tab]').forEach((b) => b.classList.toggle('hidden', !can(b.dataset.tab)));
+  $('#store-open')?.closest('.switch')?.classList.toggle('hidden', ME.role !== 'admin');
+  $('#store-open-label')?.classList.toggle('hidden', ME.role !== 'admin');
+  $('#top-name').textContent = ME.role === 'admin' && !ME.id ? 'Panel' : `${ME.name} · ${ME.role_label || ME.role}`;
+}
 let tab = 'orders';
 let orderView = store.get('adm_order_view', 'active');
 let knownIds = null;
@@ -56,7 +68,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   const err = $('#login-error');
   err.classList.add('hidden');
   try {
-    await api('/api/admin/login', { method: 'POST', body: { password: $('#pw').value } });
+    await api('/api/admin/login', { method: 'POST', body: { user: $('#login-user').value.trim(), password: $('#pw').value } });
     $('#pw').value = '';
     showApp();
   } catch (ex) {
@@ -74,16 +86,20 @@ async function showApp() {
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
   await loadSettings();
+  ME = await A('/me').catch(() => ({ role: 'admin' }));
+  applyRole();
   updateSoundBtn();
-  setTab(location.hash.replace('#', '') || 'orders');
+  setTab(location.hash.replace('#', '') || (ME.role === 'cocina' ? 'kitchen' : 'orders'));
   startPolling();
   refreshInvBadge();
 }
 
+let DRIVERS = [];
 async function loadSettings() {
   settings = await A('/settings');
+  DRIVERS = String(settings.drivers || '').split('\n').map((x) => x.trim()).filter(Boolean);
   setCurrency(settings.locale, settings.currency);
-  $('#top-name').textContent = 'Panel';
+  $('#top-name').textContent = ME.id ? `${ME.name} · ${ME.role_label || ME.role}` : 'Panel';
   $('#store-open').checked = settings.store_open === '1';
   $('#store-open-label').textContent = settings.store_open === '1' ? 'Abierto' : 'Cerrado';
 }
@@ -108,13 +124,14 @@ $('#store-open').addEventListener('change', async (e) => {
  */
 const SECTIONS = {
   menu: [['products', '🥗 Productos'], ['toppings', '🧩 Toppings y opciones'], ['promos', '🏷️ Promos'], ['coupons', '🎟️ Cupones']],
-  reports: [['cash', '💵 Corte de caja'], ['sales', '📈 Ventas'], ['customers', '👥 Clientes']],
+  reports: [['cash', '💵 Corte de caja'], ['sales', '📈 Ventas'], ['customers', '👥 Clientes'], ['drivers', '🛵 Repartidores']],
   inventory: [['stock', '📦 Existencias'], ['purchases', '🧾 Compras'], ['costs', '💰 Costos y ganancia']],
   settings: [['general', '🏪 Negocio y pagos'], ['delivery', '🛵 Envío y entrega'], ['notify', '🔔 Avisos'], ['staff', '🧑‍🍳 Meseros y acceso'], ['api', '🔌 Integraciones']],
 };
 const ALIASES = { toppings: ['menu', 'toppings'], delivery: ['settings', 'delivery'] };
 const sectionOf = (t) => {
-  const list = SECTIONS[t];
+  const allowed = ROLE_SECTIONS[ME.role]?.[t];
+  const list = SECTIONS[t]?.filter(([k]) => !allowed || allowed.includes(k));
   if (!list) return null;
   const v = store.get(`adm_sec_${t}`, list[0][0]);
   return list.some(([k]) => k === v) ? v : list[0][0];
@@ -125,7 +142,8 @@ const TABS = {
   orders: renderOrders,
   menu: () => ({ toppings: renderToppings, promos: renderPromos, coupons: renderCoupons }[sectionOf('menu')] || renderMenu)(),
   inventory: () => renderInventory(),
-  reports: () => (sectionOf('reports') === 'sales' ? renderSalesReport() : sectionOf('reports') === 'customers' ? renderCustomers() : renderCash()),
+  reports: () => ({ sales: renderSalesReport, customers: renderCustomers, drivers: renderDriversReport }[sectionOf('reports')] || renderCash)(),
+  kitchen: renderKitchen,
   settings: renderSettingsSection,
 };
 
@@ -144,7 +162,7 @@ function setTab(name, section) {
   const [base, sub] = String(name).split('/');
   name = base;
   section ||= sub;
-  if (!TABS[name]) name = 'orders';
+  if (!TABS[name] || !can(name)) name = can('orders') ? 'orders' : 'kitchen';
   if (section && SECTIONS[name]?.some(([k]) => k === section)) setSection(name, section);
   tab = name;
   const sec = sectionOf(name);
@@ -251,6 +269,7 @@ async function poll() {
     const fresh = knownIds ? data.filter((o) => !knownIds.has(o.id) && o.status === 'nuevo') : [];
     knownIds = new Set([...(knownIds || []), ...data.map((o) => o.id)]);
     if (fresh.length) newOrderAlert(fresh);
+    if (tab === 'kitchen' && !document.querySelector('.sheet-backdrop')) drawKitchen(data, fresh.map((o) => o.id));
     if (tab === 'orders' && (fresh.length || orderView === 'active') && !document.querySelector('.sheet-backdrop')) {
       if (orderView === 'active') renderOrderList(data, fresh.map((o) => o.id));
       else if (fresh.length) refreshOrders();
@@ -333,6 +352,15 @@ function renderOrderList(orders, flashIds = []) {
   el.innerHTML = `<div class="orders">${orders.map((o) => orderCard(o, flashIds.includes(o.id))).join('')}</div>`;
 }
 
+/** "hoy 7:30 p.m." para pedidos programados (hora de Los Mochis). */
+function schedText(iso) {
+  const d = new Date(iso);
+  const day = (x) => x.toLocaleDateString('en-CA', { timeZone: 'America/Mazatlan' });
+  const diff = Math.round((Date.parse(day(d)) - Date.parse(day(new Date()))) / 86_400_000);
+  const time = d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Mazatlan' });
+  return `${diff === 0 ? 'hoy' : diff === 1 ? 'mañana' : d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', timeZone: 'America/Mazatlan' })} a las ${time}`;
+}
+
 function orderCard(o, flash) {
   const next = NEXT[o.fulfillment]?.[o.status];
   const phone = o.customer.phone.replace(/[^\d+]/g, '');
@@ -345,6 +373,7 @@ function orderCard(o, flash) {
       <span class="status-badge s-${o.status}">${STATUS[o.status]}</span>
     </div>
     <div class="order-body">
+      ${o.scheduled_for ? `<div class="sched-banner">⏰ Programado: <strong>${esc(schedText(o.scheduled_for))}</strong></div>` : ''}
       ${o.source === 'mesero' ? `<div class="row"><span>🧑‍🍳</span><div class="muted small">Lo tomó <strong>${esc(o.taken_by || 'mesero')}</strong></div></div>` : ''}
       <div class="row"><span>👤</span><div><strong>${esc(o.customer.name)}</strong>
         ${phone ? `<span class="contact-links"><a href="tel:${esc(phone)}">📞 ${esc(o.customer.phone)}</a>
@@ -363,15 +392,25 @@ function orderCard(o, flash) {
           ${i.note ? `<div class="note">📝 ${esc(i.note)}</div>` : ''}`).join('')}
       </div>
       ${o.notes ? `<div class="row"><span>💬</span><div style="color:#b35c00;font-weight:600">${esc(o.notes)}</div></div>` : ''}
-      <div class="row muted small"><span></span><div>Subtotal ${money(o.subtotal)}${o.fulfillment === 'delivery' ? ` · Envío ${money(o.delivery_fee)}` : ''}${o.edited_at ? ' · ✏️ editado' : ''}</div></div>
+      <div class="row muted small"><span></span><div>Subtotal ${money(o.subtotal)}${o.fulfillment === 'delivery' ? ` · Envío ${money(o.delivery_fee)}` : ''}${o.discount ? ` · Descuento −${money(o.discount)}${o.coupon ? ` (${esc(o.coupon.code)})` : ''}` : ''}${o.edited_at ? ' · ✏️ editado' : ''}</div>
+      ${o.loyalty_reward ? `<div class="row"><span>🎁</span><div class="small"><strong>Tarjeta de lealtad completa:</strong> ${esc(o.loyalty_reward)}</div></div>` : ''}</div>
       <div class="order-total"><span>Total</span><span>${money(o.total)}</span></div>
       <div class="row" style="align-items:center;margin-top:6px">
         <span>${PAY_ICON[o.payment_method] || '💰'}</span>
         <div style="flex:1">${PAY_LABEL[o.payment_method] || esc(o.payment_method)}
-          ${o.cash_amount ? `<div class="muted small">Paga con ${money(o.cash_amount)} · <strong>cambio ${money(o.change_due)}</strong></div>` : ''}</div>
+          ${o.cash_amount ? `<div class="muted small">Paga con ${money(o.cash_amount)} · <strong>cambio ${money(o.change_due)}</strong></div>` : ''}
+          ${o.receipt_url ? `<div><a class="small receipt-link" href="${esc(o.receipt_url)}" target="_blank" rel="noopener">🧾 Ver comprobante</a></div>` : ''}</div>
         <button class="paid-chip ${o.paid ? 'yes' : 'no'}" data-action="paid" title="Cambiar estado de pago">${o.paid ? '✓ Pagado' : 'Sin pagar'}</button>
       </div>
     </div>
+    ${o.fulfillment === 'delivery' && DRIVERS.length ? `
+    <div class="order-driver">
+      <span class="muted small">🛵 Repartidor:</span>
+      <select class="input input-sm" data-action="driver" aria-label="Repartidor">
+        <option value="">— Sin asignar —</option>
+        ${[...new Set([...DRIVERS, ...(o.driver ? [o.driver] : [])])].map((d) => `<option ${d === o.driver ? 'selected' : ''}>${esc(d)}</option>`).join('')}
+      </select>
+    </div>` : ''}
     ${o.fulfillment === 'delivery' && o.driver_text ? `
     <div class="order-driver">
       <span class="muted small">Grupo de repartidores:</span>
@@ -380,6 +419,8 @@ function orderCard(o, flash) {
     </div>` : ''}
     <div class="order-foot">
       <button class="btn btn-ghost btn-sm" data-action="edit" title="Corregir cliente, entrega, pago, envío o notas">✏️ Editar</button>
+      <button class="btn btn-ghost btn-sm" data-action="items" title="Agregar, quitar o cambiar cantidades de productos">🧾 Productos</button>
+      <button class="btn btn-ghost btn-sm" data-action="print" title="Imprimir ticket">🖨️</button>
       ${next ? `<button class="btn btn-sm" data-action="next" data-status="${next}">${NEXT_LABEL[next]}</button>` : ''}
       <select data-action="status" aria-label="Cambiar estado">
         ${Object.entries(STATUS).filter(([k]) => o.fulfillment === 'delivery' || k !== 'en_camino')
@@ -504,6 +545,8 @@ view.addEventListener('click', async (e) => {
   if (!id) return;
   if (btn.dataset.action === 'date') return editOrderDate(id);
   if (btn.dataset.action === 'edit') return editOrderAll(id).catch((ex) => toast(ex.message));
+  if (btn.dataset.action === 'items') return editOrderItems(id).catch((ex) => toast(ex.message));
+  if (btn.dataset.action === 'print') return A(`/orders/${id}`).then(printTicket).catch((ex) => toast(ex.message));
   btn.disabled = true;
   try {
     if (btn.dataset.action === 'next') {
@@ -520,6 +563,15 @@ view.addEventListener('click', async (e) => {
 });
 
 view.addEventListener('change', async (e) => {
+  const drv = e.target.closest('select[data-action="driver"]');
+  if (drv) {
+    const id = drv.closest('.order').dataset.id;
+    try {
+      await A(`/orders/${id}`, { method: 'PUT', body: { driver: drv.value } });
+      toast(drv.value ? `🛵 Pedido #${id}: lo lleva ${drv.value}` : `Pedido #${id}: sin repartidor`);
+    } catch (ex) { toast(ex.message); }
+    return;
+  }
   const sel = e.target.closest('select[data-action="status"]');
   if (!sel) return;
   const id = sel.closest('.order').dataset.id;
@@ -698,6 +750,8 @@ function openForm({ title, fields, values = {}, submitLabel = 'Guardar', onSubmi
   });
 }
 
+const hoursObj = () => { try { return JSON.parse(settings.open_hours || '{}'); } catch { return {}; } };
+
 /** Panel de ajustes en línea (se guardan en /settings). */
 function settingsPanel({ id, title, desc = '', fields, extra = '', two = false }) {
   return `
@@ -719,9 +773,10 @@ function wireSettings(defs) {
       const btn = $('button:not([type=button])', form);
       btn.disabled = true;
       try {
+        def.beforeSave?.(form);
         settings = await A('/settings', { method: 'PUT', body: collect(form, def.fields, { checkboxAs: 'flag' }) });
         setCurrency(settings.locale, settings.currency);
-        $('#top-name').textContent = 'Panel';
+        $('#top-name').textContent = ME.id ? `${ME.name} · ${ME.role_label || ME.role}` : 'Panel';
         toast('✓ Cambios guardados');
       } catch (ex) { toast(ex.message, 4000); }
       btn.disabled = false;
@@ -942,6 +997,220 @@ async function renderPromos() {
       renderPromos();
     } catch (e) { input.checked = !input.checked; toast(e.message); }
   }));
+}
+
+/* ============================ Cocina y tickets ============================ */
+
+let kitchenFresh = new Set();
+async function renderKitchen() {
+  view.innerHTML = `
+    <div class="view-head"><h2>👩‍🍳 Cocina</h2>
+      <button class="btn btn-light btn-sm" data-fullscreen>⛶ Pantalla completa</button>
+    </div>
+    <div class="kitchen" id="kitchen"><div class="spinner"></div></div>`;
+  $('[data-fullscreen]', view).addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}));
+  const { data } = await A('/orders?view=active');
+  drawKitchen(data);
+}
+
+function drawKitchen(list, fresh = []) {
+  const box = $('#kitchen');
+  if (!box) return;
+  fresh.forEach((id) => kitchenFresh.add(id));
+  const cols = [['nuevo', '🆕 Nuevos'], ['preparando', '👩‍🍳 Preparando'], ['listo', '✅ Listos']];
+  const mins = (iso) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  const card = (o) => {
+    const next = NEXT[o.fulfillment]?.[o.status];
+    const age = mins(o.created_at);
+    return `<article class="k-card ${kitchenFresh.has(o.id) ? 'flash' : ''} ${age >= 20 && o.status !== 'listo' ? 'late' : ''}" data-id="${o.id}">
+      <header><strong>#${o.id}</strong><span>${o.fulfillment === 'dine_in' ? `🍽️ ${o.table ? `Mesa ${esc(o.table)}` : 'Aquí'}` : o.fulfillment === 'delivery' ? '🛵 Domicilio' : '🥡 Llevar'}</span><span class="k-age">${age < 60 ? `${age} min` : age < 1440 ? `${Math.floor(age / 60)} h ${age % 60} min` : `${Math.floor(age / 1440)} d`}</span></header>
+      ${o.scheduled_for ? `<div class="k-sched">⏰ ${esc(schedText(o.scheduled_for))}</div>` : ''}
+      <div class="k-name">${esc(o.customer.name || '')}</div>
+      <ul>${o.items.map((i) => `<li><b>${i.quantity}×</b> ${esc(i.name)}
+        ${i.toppings.length ? `<div class="k-tops">${toppingsText(i.toppings.map((t) => ({ ...t, price: 0 })))}</div>` : ''}
+        ${i.note ? `<div class="k-note">📝 ${esc(i.note)}</div>` : ''}</li>`).join('')}</ul>
+      ${o.notes ? `<div class="k-note">💬 ${esc(o.notes)}</div>` : ''}
+      <footer>
+        ${next && ['preparando', 'listo'].includes(next) || (next && o.status === 'listo') ? `<button class="btn" data-k-next="${next}">${NEXT_LABEL[next]}</button>` : ''}
+        <button class="btn btn-light" data-k-print title="Imprimir">🖨️</button>
+      </footer>
+    </article>`;
+  };
+  box.innerHTML = cols.map(([k, l]) => {
+    const rows = list.filter((o) => o.status === k).sort((a, b) => (a.scheduled_for || a.created_at).localeCompare(b.scheduled_for || b.created_at));
+    return `<section class="k-col"><h3>${l} <span>${rows.length}</span></h3>${rows.map(card).join('') || '<p class="muted small">—</p>'}</section>`;
+  }).join('');
+  box.onclick = async (e) => {
+    const c = e.target.closest('.k-card');
+    if (!c) return;
+    const id = Number(c.dataset.id);
+    kitchenFresh.delete(id);
+    c.classList.remove('flash');
+    const nextBtn = e.target.closest('[data-k-next]');
+    try {
+      if (nextBtn) {
+        nextBtn.disabled = true;
+        await A(`/orders/${id}`, { method: 'PATCH', body: { status: nextBtn.dataset.kNext } });
+        const { data } = await A('/orders?view=active');
+        drawKitchen(data);
+      } else if (e.target.closest('[data-k-print]')) {
+        printTicket(await A(`/orders/${id}`));
+      }
+    } catch (ex) { toast(ex.message); }
+  };
+}
+
+/** Ticket para impresora térmica (58/80 mm) o normal: se abre una ventana y se manda a imprimir. */
+function printTicket(o) {
+  const line = (l, r) => `<div class="r"><span>${l}</span><span>${r}</span></div>`;
+  const html = `<!doctype html><html lang="es"><meta charset="utf-8"><title>Pedido #${o.id}</title>
+  <style>
+    @page { size: 80mm auto; margin: 4mm; }
+    body { font: 13px/1.35 ui-monospace, Consolas, monospace; width: 72mm; margin: 0 auto; color: #000; }
+    h1 { font-size: 18px; text-align: center; margin: 0 0 2px; } .c { text-align: center; }
+    hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; } .r { display: flex; justify-content: space-between; gap: 8px; }
+    .t { padding-left: 10px; font-size: 12px; } .big { font-size: 16px; font-weight: 700; } .n { font-weight: 700; }
+  </style>
+  <body>
+    <h1>${esc(settings.business_name || 'Macaí')}</h1>
+    <div class="c big">PEDIDO #${o.id}</div>
+    <div class="c">${new Date(o.created_at).toLocaleString('es-MX', { timeZone: 'America/Mazatlan', dateStyle: 'short', timeStyle: 'short' })}</div>
+    ${o.scheduled_for ? `<div class="c n">⏰ PROGRAMADO: ${esc(schedText(o.scheduled_for))}</div>` : ''}
+    <hr>
+    <div class="n">${o.fulfillment === 'dine_in' ? `COMER AQUÍ${o.table ? ` · MESA ${esc(o.table)}` : ''}` : o.fulfillment === 'delivery' ? 'A DOMICILIO' : 'PARA LLEVAR'}</div>
+    <div>${esc(o.customer.name || '')}${o.customer.phone ? ` · ${esc(o.customer.phone)}` : ''}</div>
+    ${o.fulfillment === 'delivery' ? `<div>${esc(o.address || '')}</div>${o.address_ref ? `<div>${esc(o.address_ref)}</div>` : ''}${o.driver ? `<div>Repartidor: ${esc(o.driver)}</div>` : ''}` : ''}
+    <hr>
+    ${o.items.map((i) => `${line(`<b>${i.quantity}x ${esc(i.name)}</b>`, money(i.line_total))}
+      ${i.toppings.length ? `<div class="t">${toppingsText(i.toppings)}</div>` : ''}${i.note ? `<div class="t">Nota: ${esc(i.note)}</div>` : ''}`).join('')}
+    ${o.notes ? `<hr><div class="n">Nota: ${esc(o.notes)}</div>` : ''}
+    <hr>
+    ${line('Subtotal', money(o.subtotal))}
+    ${o.fulfillment === 'delivery' ? line('Envío', money(o.delivery_fee)) : ''}
+    ${o.discount ? line(`Descuento${o.coupon ? ` ${esc(o.coupon.code)}` : ''}`, `-${money(o.discount)}`) : ''}
+    <div class="r big"><span>TOTAL</span><span>${money(o.total)}</span></div>
+    <div>${PAY_LABEL[o.payment_method] || o.payment_method}${o.paid ? ' · PAGADO' : ''}${o.cash_amount ? ` · paga con ${money(o.cash_amount)}, cambio ${money(o.change_due)}` : ''}</div>
+    <hr><div class="c">¡Gracias por tu pedido!</div>
+    <script>window.onload = () => { window.print(); setTimeout(() => window.close(), 500); };<\/script>
+  </body></html>`;
+  const w = window.open('', '_blank', 'width=380,height=640');
+  if (!w) return toast('Permite las ventanas emergentes para imprimir');
+  w.document.write(html);
+  w.document.close();
+}
+
+/* ======================= Productos de un pedido ======================= */
+
+async function editOrderItems(id) {
+  const [o, menu] = await Promise.all([A(`/orders/${id}`), api('/api/mesero/menu').catch(() => null)]);
+  const products = menu?.products || [];
+  const groups = menu?.groups || {};
+  let rows = o.items.map((it, index) => ({ index, name: it.name, quantity: it.quantity, unit: it.unit_price, extra: toppingsText(it.toppings) }));
+  const added = [];
+  const sheet = openSheet(`
+    <div class="sheet-title"><h2>Productos del pedido #${id}</h2><button class="icon-btn" data-close aria-label="Cerrar">×</button></div>
+    <div class="sheet-body">
+      <p class="muted small" style="margin-top:0">Los productos que ya estaban conservan su precio. Pon 0 para quitar uno. Los nuevos se cobran con el precio actual del menú.</p>
+      <div data-rows></div>
+      <div class="panel" style="margin:12px 0 0;padding:12px">
+        <label class="label" for="add-prod">Agregar producto</label>
+        <select class="input" id="add-prod"><option value="">Elige…</option>${products.map((p) => `<option value="${p.id}">${esc(p.name)} · ${money(p.price)}</option>`).join('')}</select>
+        <div data-add-opts></div>
+        <button type="button" class="btn btn-light btn-block" data-add style="margin-top:8px">+ Agregar</button>
+      </div>
+      <div class="order-total" style="margin-top:12px"><span>Nuevo subtotal</span><span data-sub></span></div>
+      <div class="error-msg hidden" data-error role="alert"></div>
+    </div>
+    <div class="sheet-foot"><button class="btn btn-lg" style="flex:1" data-save>Guardar productos</button></div>`);
+  const optionsFor = (p) => (p.groups || []).map((gid) => groups[gid]).filter(Boolean);
+  const draw = () => {
+    $('[data-rows]', sheet).innerHTML = [...rows.map((r, k) => ({ ...r, k, kind: 'old' })), ...added.map((r, k) => ({ ...r, k, kind: 'new' }))].map((r) => `
+      <div class="list-row ${r.quantity ? '' : 'inactive'}">
+        <div class="grow"><div class="name">${esc(r.name)}${r.kind === 'new' ? ' <span class="inv-chip s-ok">nuevo</span>' : ''}</div>${r.extra ? `<div class="sub">${r.extra}</div>` : ''}</div>
+        <div class="stepper sm"><button type="button" data-q="-1" data-kind="${r.kind}" data-k="${r.k}">−</button><span>${r.quantity}</span><button type="button" data-q="1" data-kind="${r.kind}" data-k="${r.k}">+</button></div>
+      </div>`).join('');
+    const sub = rows.reduce((a, r) => a + r.unit * r.quantity, 0) + added.reduce((a, r) => a + r.unit * r.quantity, 0);
+    $('[data-sub]', sheet).textContent = money(sub) + (added.length ? ' (aprox.)' : '');
+  };
+  $('#add-prod', sheet).addEventListener('change', (e) => {
+    const p = products.find((x) => x.id === Number(e.target.value));
+    $('[data-add-opts]', sheet).innerHTML = p ? optionsFor(p).map((g) => `
+      <div class="field" style="margin:8px 0 0"><span class="label">${esc(g.name)} <span class="muted small">${g.min_select ? `elige ${g.min_select}${g.max_select > g.min_select ? ` a ${g.max_select}` : ''}` : 'opcional'}</span></span>
+        <div class="check-list">${g.options.map((op) => `<label><input type="checkbox" value="${op.id}" data-price="${op.price}"> ${esc(op.name)}${op.price ? ` (+${money(op.price)})` : ''}</label>`).join('')}</div></div>`).join('')
+      + (p.combo_count >= 2 ? '<p class="muted small">Los combos se capturan mejor desde el modo mesero.</p>' : '') : '';
+  });
+  sheet.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.q) {
+      const list = b.dataset.kind === 'old' ? rows : added;
+      const r = list[Number(b.dataset.k)];
+      r.quantity = Math.max(0, Math.min(50, r.quantity + Number(b.dataset.q)));
+      if (b.dataset.kind === 'new' && !r.quantity) added.splice(Number(b.dataset.k), 1);
+      draw();
+    } else if ('add' in b.dataset) {
+      const p = products.find((x) => x.id === Number($('#add-prod', sheet).value));
+      if (!p) return toast('Elige un producto');
+      const checked = $$('[data-add-opts] input:checked', sheet);
+      added.push({ product_id: p.id, name: p.name, quantity: 1, toppings: checked.map((i) => Number(i.value)),
+        unit: p.price + checked.reduce((a, i) => a + Number(i.dataset.price || 0), 0), extra: checked.map((i) => i.parentElement.textContent.trim()).join(', ') });
+      $('#add-prod', sheet).value = '';
+      $('[data-add-opts]', sheet).innerHTML = '';
+      draw();
+    } else if ('save' in b.dataset) {
+      (async () => {
+        b.disabled = true;
+        try {
+          await A(`/orders/${id}`, { method: 'PUT', body: { items: [
+            ...rows.map((r) => ({ index: r.index, quantity: r.quantity })),
+            ...added.map((r) => ({ product_id: r.product_id, quantity: r.quantity, toppings: r.toppings })),
+          ] } });
+          closeSheet();
+          toast('✓ Productos actualizados');
+          if (tab === 'orders') refreshOrders();
+        } catch (ex) {
+          const box = $('[data-error]', sheet); box.textContent = ex.message; box.classList.remove('hidden'); b.disabled = false;
+        }
+      })();
+    }
+  });
+  draw();
+}
+
+/* ============================ Empleados ============================ */
+
+async function renderUsersPanel(box) {
+  if (!box) return;
+  if (ME.role !== 'admin') { box.remove(); return; }
+  const { users, roles } = await A('/users');
+  const ROLE_HELP = { admin: 'Todo el panel', cajero: 'Pedidos, cocina, corte de caja, clientes y repartidores', cocina: 'Solo la pantalla de cocina y pedidos', mesero: 'Toma pedidos en /mesero/' };
+  box.innerHTML = `
+    <div class="panel-head"><h3>👥 Usuarios por empleado</h3><button class="btn btn-sm" data-new-user>+ Nuevo usuario</button></div>
+    <p class="muted small">Cada empleado entra con su nombre y contraseña, y solo ve lo que le toca. Tú sigues entrando sin usuario, con la contraseña principal.</p>
+    ${users.length ? users.map((u) => `
+      <div class="list-row ${u.active === false ? 'inactive' : ''}">
+        <div class="grow"><div class="name">${esc(u.name)} <span class="inv-chip">${esc(roles[u.role] || u.role)}</span></div><div class="sub">${esc(ROLE_HELP[u.role] || '')}${u.active === false ? ' · desactivado' : ''}</div></div>
+        <div class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-user="${u.id}">Editar</button></div>
+      </div>`).join('') : '<p class="muted">Aún no hay usuarios. Crea uno para tu cajero o tu cocina.</p>'}`;
+  const edit = (u) => openForm({
+    title: u ? `Editar a ${u.name}` : 'Nuevo usuario',
+    fields: [
+      { name: 'name', label: 'Nombre (con el que entra)', placeholder: 'Ej. Karla' },
+      { name: 'role', label: 'Rol', type: 'select', options: Object.entries(roles).map(([value, label]) => ({ value, label: `${label} — ${ROLE_HELP[value]}` })) },
+      { name: 'password', label: u ? 'Nueva contraseña (vacío = no cambiar)' : 'Contraseña', type: 'password', hint: 'Mínimo 4 caracteres. Al cambiarla se cierra su sesión.' },
+      { name: 'active', label: 'Activo (puede entrar)', type: 'checkbox' },
+    ],
+    values: u ? { ...u, password: '' } : { role: 'cajero', active: true },
+    onSubmit: async (v) => {
+      await A(u ? `/users/${u.id}` : '/users', { method: u ? 'PUT' : 'POST', body: v });
+      toast(u ? '✓ Usuario actualizado' : '✓ Usuario creado');
+      renderUsersPanel(box);
+    },
+    onDelete: u ? async () => { await A(`/users/${u.id}`, { method: 'DELETE' }); renderUsersPanel(box); } : null,
+    deleteConfirm: u ? `¿Eliminar el usuario de ${u.name}? Ya no podrá entrar.` : '',
+  });
+  $('[data-new-user]', box).addEventListener('click', () => edit());
+  $$('[data-edit-user]', box).forEach((b) => b.addEventListener('click', () => edit(users.find((x) => x.id === Number(b.dataset.editUser)))));
 }
 
 /* ================================ Cupones ================================ */
@@ -1173,6 +1442,40 @@ async function renderCustomers() {
   }));
 }
 
+let driversDate = null;
+async function renderDriversReport() {
+  driversDate ||= ymdLocal();
+  const rep = await A(`/reports/drivers?from=${driversDate}&to=${driversDate}`);
+  view.innerHTML = `
+    <div class="view-head"><h2>Repartidores</h2>
+      <div class="day-pick">
+        <button class="btn btn-ghost btn-sm" data-day="-1" aria-label="Día anterior">‹</button>
+        <input class="input" type="date" id="drv-date" value="${driversDate}" max="${ymdLocal()}">
+        <button class="btn btn-ghost btn-sm" data-day="1" ${driversDate === ymdLocal() ? 'disabled' : ''} aria-label="Día siguiente">›</button>
+      </div>
+    </div>
+    <p class="muted" style="margin-top:-4px">${esc(prettyDay(driversDate))} · cuánto pagarle a cada repartidor (suma de los envíos que llevó) y cuánto efectivo de clientes debe entregarte.</p>
+    <div class="stats">
+      <div class="stat"><small>Envíos</small><strong>${rep.deliveries}</strong></div>
+      <div class="stat"><small>Total en envíos</small><strong>${money(rep.fees)}</strong></div>
+    </div>
+    ${rep.drivers.length ? rep.drivers.map((d) => `
+      <div class="panel">
+        <div class="panel-head"><h3>🛵 ${esc(d.driver)}</h3><span class="muted small">${d.deliveries} envío${d.deliveries === 1 ? '' : 's'}</span></div>
+        <div class="stats" style="margin-bottom:8px">
+          <div class="stat"><small>${d.assigned ? 'Pagarle' : 'Envíos sin repartidor'}</small><strong>${money(d.fees)}</strong></div>
+          <div class="stat"><small>Efectivo que trae de clientes</small><strong>${money(d.cash_to_collect)}</strong></div>
+        </div>
+        <table class="tbl"><thead><tr><th>Pedido</th><th>Km</th><th>Envío</th><th>Total</th><th>Pago</th></tr></thead><tbody>
+          ${d.orders.map((x) => `<tr><td>#${x.id} ${esc(x.name)}</td><td>${x.km ?? '—'}</td><td>${money(x.fee)}</td><td>${money(x.total)}</td><td>${PAY_ICON[x.payment_method] || ''}</td></tr>`).join('')}
+        </tbody></table>
+      </div>`).join('') : '<div class="panel"><p class="muted">No hubo envíos a domicilio este día.</p></div>'}
+    ${!DRIVERS.length && ME.role === 'admin' ? '<p class="muted small">Agrega a tus repartidores en Ajustes → Meseros y acceso → Repartidores para asignarlos en cada pedido.</p>' : ''}`;
+  const go = (d) => { driversDate = d > ymdLocal() ? ymdLocal() : d; renderDriversReport(); };
+  $$('[data-day]', view).forEach((b) => b.addEventListener('click', () => go(shiftYmd(driversDate, Number(b.dataset.day)))));
+  $('#drv-date', view).addEventListener('change', (e) => e.target.value && go(e.target.value));
+}
+
 /* ================================ Toppings ================================ */
 
 function ruleText(g) {
@@ -1307,7 +1610,7 @@ async function renderDelivery() {
       { name: 'store_lat', type: 'hidden' },
       { name: 'store_lng', type: 'hidden' },
       { name: 'google_maps_key', label: 'Clave de Google Maps (buscador de direcciones)', type: 'password', placeholder: 'AIza…',
-        hint: 'Con esta clave, al escribir su dirección el cliente ve las mismas sugerencias que en Google Maps (colonias, números y lugares de Los Mochis y alrededores). Vacía = se usa el mapa gratis de OpenStreetMap. Activa "Places API (New)" en Google Cloud.' },
+        hint: 'Con esta clave, al escribir su dirección el cliente ve las mismas sugerencias que en Google Maps (colonias, números y lugares de Los Mochis y alrededores). Vacía = se usa el mapa gratis de OpenStreetMap. Activa "Places API (New)" y "Routes API" en Google Cloud: con Routes la distancia del envío se mide igual que en Google Maps (si falla, se usa el cálculo gratis).' },
     ],
     extra: `
       <div class="field" style="margin-top:14px">
@@ -1413,6 +1716,37 @@ async function renderSettings() {
         { name: 'google_review_url', label: '⭐ Enlace para dejar reseña en Google', placeholder: 'https://maps.app.goo.gl/…',
           hint: 'Cuando el pedido se marca como Entregado, el cliente ve un botón para dejar su reseña. Vacío = no se muestra.' },
       ],
+    },
+    {
+      id: 'hours', title: '🕑 Horario y pedidos programados',
+      desc: 'Con el horario automático la página abre y cierra sola (el interruptor "Abierto" de arriba sigue mandando: si lo apagas, queda cerrado). Los clientes pueden programar su pedido y también pedir cuando está cerrado, para cuando abras.',
+      fields: [
+        { name: 'auto_hours', label: 'Abrir y cerrar solo según el horario', type: 'checkbox' },
+        { name: 'schedule_enabled', label: 'Permitir pedidos programados (y "para cuando abramos")', type: 'checkbox' },
+        { name: 'schedule_days', label: '¿Cuántos días adelante pueden programar?', type: 'select', options: [
+          { value: '0', label: 'Solo el mismo día' }, { value: '1', label: 'Hoy y mañana' }, { value: '2', label: 'Hasta 2 días' }, { value: '6', label: 'Toda la semana' }] },
+        { name: 'schedule_lead_min', label: 'Anticipación mínima (minutos)', type: 'number', step: '5', hint: 'Ej. 45: si son las 2:00, lo más pronto que pueden programar es 2:45.' },
+        { name: 'open_hours', type: 'hidden' },
+      ],
+      beforeSave: (form) => {
+        const h = {};
+        for (let i = 0; i < 7; i++) {
+          const o = $(`[data-h-open="${i}"]`, form).value, c = $(`[data-h-close="${i}"]`, form).value;
+          if (o && c) h[i] = `${o}-${c}`;
+        }
+        form.elements.open_hours.value = JSON.stringify(h);
+      },
+      extra: `<div class="field" style="margin-top:10px"><span class="label">Horario por día</span>
+        <div class="hint">Deja vacío el día que no abres.</div>
+        <div class="hours-grid">${WEEKDAYS.map((l, i) => {
+          const [o, c] = (hoursObj()[i] || '-').split('-');
+          return `<div class="hours-row"><span>${esc(l)}</span><input class="input" type="time" data-h-open="${i}" value="${esc(o || '')}"><span class="muted">a</span><input class="input" type="time" data-h-close="${i}" value="${esc(c || '')}"></div>`;
+        }).join('')}</div></div>`,
+    },
+    {
+      id: 'drivers', title: '🛵 Repartidores',
+      desc: 'Escribe a tus repartidores (uno por renglón). En cada pedido a domicilio eliges quién lo lleva, y en Reportes → Repartidores ves cuánto pagarle a cada uno.',
+      fields: [{ name: 'drivers', label: 'Repartidores', type: 'textarea', rows: 4, placeholder: 'Luis\nMario' }],
     },
     {
       id: 'loyalty', title: '🎟️ Tarjeta de lealtad',
@@ -1534,7 +1868,9 @@ async function renderSettings() {
 
   // Muestra solo la sección elegida en la barra de Ajustes
   const sec = sectionOf('settings');
-  const SEC_OF = { business: 'general', page: 'general', payments: 'general', notify: 'notify', 'push-panel': 'notify', integrations: 'api', 'pw-form': 'staff', 'waiter-form': 'staff' };
+  view.insertAdjacentHTML('beforeend', '<div class="panel" id="users-panel"></div>');
+  renderUsersPanel($('#users-panel', view));
+  const SEC_OF = { business: 'general', page: 'general', payments: 'general', notify: 'notify', 'push-panel': 'notify', integrations: 'api', 'pw-form': 'staff', 'waiter-form': 'staff', 'users-panel': 'staff', drivers: 'staff' };
   const SEC_TITLE = { general: 'Negocio y pagos', notify: 'Avisos al celular', staff: 'Meseros y acceso', api: 'Integraciones' };
   $('.view-head h2', view).textContent = SEC_TITLE[sec] || 'Ajustes';
   [...view.children].forEach((el) => {

@@ -354,5 +354,31 @@ select.recipe-unit { padding: 10px 6px; }
 .coupon-code { font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff0e5; color: #b8551a; padding: 2px 8px; border-radius: 8px; letter-spacing: .04em; }
 .sub .good, strong.good { color: #1d7a43; }
 
-.coupon-code { font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff0e5; color: #b8551a; padding: 2px 8px; border-radius: 8px; letter-spacing: .04em; }
-.sub .good, strong.good { color: #1d7a43; }
+.sched-banner { background: #e4f8fc; color: #087a91; border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; font-size: .92rem; }
+.hours-grid { display: grid; gap: 6px; margin-top: 8px; max-width: 420px; }
+.hours-grid .hours-row { display: grid; grid-template-columns: 90px 1fr auto 1fr; align-items: center; gap: 8px; }
+.hours-row .input { padding: 6px 8px; }
+.receipt-link { font-weight: 700; }
+
+/* ---------- Cocina ---------- */
+.kitchen { display: grid; grid-template-columns: repeat(3, minmax(260px, 1fr)); gap: 14px; align-items: start; overflow-x: auto; }
+.k-col h3 { margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
+.k-col h3 span { background: #12304a; color: #fff; border-radius: 999px; padding: 1px 10px; font-size: .85rem; }
+.k-card { background: #fff; border-radius: 16px; box-shadow: var(--shadow); padding: 12px 14px; margin-bottom: 12px; border-left: 6px solid #0dc0e0; }
+.k-card.late { border-left-color: #d64534; }
+.k-card.flash { animation: kflash 1s ease-in-out 3; }
+@keyframes kflash { 50% { background: #fff0e5; } }
+.k-card header { display: flex; gap: 10px; align-items: baseline; font-size: 1.05rem; }
+.k-card header strong { font-size: 1.4rem; }
+.k-age { margin-left: auto; color: var(--muted); font-size: .85rem; }
+.k-card.late .k-age { color: #d64534; font-weight: 700; }
+.k-name { font-weight: 700; margin: 2px 0 6px; }
+.k-card ul { list-style: none; padding: 0; margin: 0; font-size: 1.1rem; }
+.k-card li { padding: 6px 0; border-top: 1px dashed #eee; }
+.k-tops { font-size: .9rem; color: #555; }
+.k-note { color: #b35c00; font-weight: 700; font-size: .95rem; }
+.k-sched { background: #e4f8fc; color: #087a91; border-radius: 8px; padding: 4px 8px; font-size: .88rem; margin: 4px 0; }
+.k-card footer { display: flex; gap: 8px; margin-top: 10px; }
+.k-card footer .btn:first-child { flex: 1; }
+.input-sm { padding: 5px 8px; width: auto; min-width: 150px; }
+@media (max-width: 760px) { .kitchen { grid-template-columns: 1fr; } }

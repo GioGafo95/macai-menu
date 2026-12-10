@@ -26,6 +26,10 @@
       <img class="login-logo" src="/logo.png" alt="Macaí Bowls">
       <h1>Panel de administración</h1>
       <div class="field">
+        <label for="login-user">Usuario <span class="muted small">(empleados; el dueño lo deja vacío)</span></label>
+        <input class="input" id="login-user" autocomplete="username" placeholder="Ej. Karla">
+      </div>
+      <div class="field">
         <label for="pw">Contraseña</label>
         <input class="input" type="password" id="pw" autocomplete="current-password" required>
       </div>
@@ -50,6 +54,7 @@
       </div>
       <nav class="tabs" id="tabs">
         <button data-tab="orders" class="active"><span>📋</span>Pedidos<em class="badge hidden" id="new-badge"></em></button>
+        <button data-tab="kitchen"><span>👩‍🍳</span>Cocina</button>
         <button data-tab="menu"><span>🥗</span>Menú</button>
         <button data-tab="inventory"><span>📦</span>Inventario<em class="badge hidden" id="inv-badge"></em></button>
         <button data-tab="reports"><span>📊</span>Reportes</button>

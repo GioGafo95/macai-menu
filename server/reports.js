@@ -187,3 +187,29 @@ export async function customersReport({ q = '', limit = 300 } = {}) {
     rows: rows.slice(0, limit),
   };
 }
+
+/* ------------------------------ Repartidores ------------------------------ */
+
+/**
+ * Liquidación de repartidores de un periodo: por repartidor, cuántos envíos llevó, cuánto se le paga
+ * (la suma de los envíos cobrados) y cuánto efectivo traía de los clientes (pedidos en efectivo).
+ */
+export async function driversReport({ from, to } = {}) {
+  const today = todayLocal();
+  to = ymdRe.test(to || '') ? to : today;
+  from = ymdRe.test(from || '') ? from : to;
+  const rows = (await ordersBetween(from, to)).filter((o) => o.status !== 'cancelado' && o.fulfillment === 'delivery');
+  const by = new Map();
+  for (const o of rows) {
+    const k = o.driver || '';
+    const d = by.get(k) || { driver: k || 'Sin asignar', assigned: !!k, deliveries: 0, fees: 0, cash_to_collect: 0, orders: [] };
+    d.deliveries += 1;
+    d.fees += o.delivery_fee || 0;
+    if (o.payment_method === 'cash') d.cash_to_collect += o.total || 0;
+    d.orders.push({ id: o.id, name: o.customer?.name || '', fee: o.delivery_fee || 0, total: o.total, payment_method: o.payment_method, status: o.status, km: o.location?.distance_km ?? null });
+    by.set(k, d);
+  }
+  const drivers = [...by.values()].map((d) => ({ ...d, fees: r2(d.fees), cash_to_collect: r2(d.cash_to_collect) }))
+    .sort((a, b) => (a.assigned === b.assigned ? b.deliveries - a.deliveries : a.assigned ? -1 : 1));
+  return { from, to, deliveries: rows.length, fees: r2(rows.reduce((a, o) => a + (o.delivery_fee || 0), 0)), drivers };
+}

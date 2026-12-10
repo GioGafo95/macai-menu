@@ -46,6 +46,14 @@ function render(o) {
       </p>
     </div>
 
+    ${o.scheduled_for && !cancelled && o.status !== 'entregado' ? `<div class="card scheduled-card">⏰ <strong>Pedido programado</strong> para ${esc(whenText(o.scheduled_for))}. Lo empezamos a preparar a tiempo.</div>` : ''}
+
+    ${!cancelled && o.status !== 'entregado' && pushSupported() ? `
+    <div class="card push-card" id="push-card">
+      <div><strong>🔔 ¿Te avisamos?</strong><span class="muted small">Recibe una notificación cuando tu pedido esté listo o vaya en camino.</span></div>
+      <button class="btn btn-light btn-sm" id="push-on">${Notification.permission === 'granted' && pushDone() ? '✓ Activado' : 'Avísame'}</button>
+    </div>` : ''}
+
     ${!cancelled ? `
     <div class="card">
       <h2>Estado</h2>
@@ -66,7 +74,14 @@ function render(o) {
       <div class="actions" style="grid-template-columns:1fr">
         <button class="btn btn-light" id="copy-bank">Copiar datos bancarios</button>
       </div>` : ''}
-      <p class="muted small" style="margin:10px 0 0">Usa como concepto: <strong>Pedido ${o.id}</strong>. Envíanos tu comprobante por WhatsApp.</p>
+      <p class="muted small" style="margin:10px 0 0">Usa como concepto: <strong>Pedido ${o.id}</strong>.</p>
+      <div class="receipt-box">
+        ${o.receipt_url ? `<div class="receipt-ok">✅ Recibimos tu comprobante. Lo revisamos y confirmamos tu pago.</div>` : ''}
+        <label class="btn ${o.receipt_url ? 'btn-ghost' : ''} btn-block receipt-btn">
+          <input type="file" accept="image/*" id="receipt-file" hidden>
+          🧾 ${o.receipt_url ? 'Cambiar comprobante' : 'Subir foto del comprobante'}
+        </label>
+      </div>
     </div>` : ''}
 
     ${o.paid ? '<div class="card"><strong>✅ Pago recibido.</strong> ¡Gracias!</div>' : ''}
@@ -108,6 +123,26 @@ ${o.payment_method === 'cash' ? `💵 Efectivo${o.cash_amount ? ` · pagas con $
       <a class="btn btn-ghost" href="/">Volver al menú</a>
     </div>`;
 
+  $('#receipt-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const label = e.target.closest('label');
+    label.classList.add('loading');
+    label.lastChild.textContent = ' Subiendo…';
+    try {
+      const fd = new FormData();
+      fd.append('image', await shrink(file));
+      await api(`/api/public/orders/${encodeURIComponent(token)}/receipt`, { method: 'POST', body: fd });
+      toast('✅ Comprobante enviado');
+      load();
+    } catch (err) {
+      toast(err.message, 4000);
+      label.classList.remove('loading');
+      label.lastChild.textContent = ' Subir foto del comprobante';
+    }
+  });
+  $('#push-on')?.addEventListener('click', enablePush);
+
   $('#copy-bank')?.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(`${o.bank_info}\nMonto: ${money(o.total)}\nConcepto: Pedido ${o.id}`);
@@ -116,6 +151,51 @@ ${o.payment_method === 'cash' ? `💵 Efectivo${o.cash_amount ? ` · pagas con $
       toast('No se pudo copiar. Mantén presionado el texto para copiarlo.');
     }
   });
+}
+
+/* ---------- Helpers: hora programada, foto del comprobante y avisos push ---------- */
+function whenText(iso) {
+  const d = new Date(iso);
+  const now = new Date();
+  const day = (x) => new Date(x.toLocaleDateString('en-CA', { timeZone: 'America/Mazatlan' })).getTime();
+  const diff = Math.round((day(d) - day(now)) / 86_400_000);
+  const time = d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Mazatlan' });
+  return `${diff === 0 ? 'hoy' : diff === 1 ? 'mañana' : d.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', timeZone: 'America/Mazatlan' })} a las ${time}`;
+}
+
+/** Reduce la foto (los comprobantes de celular pesan varios MB) a JPG de máx. 1600 px. */
+async function shrink(file) {
+  try {
+    const img = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    return blob ? new File([blob], 'comprobante.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; }
+}
+
+const PUSH_KEY = `macai_push_${token}`;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushDone = () => localStorage.getItem(PUSH_KEY) === '1';
+const b64 = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const raw = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (ch) => ch.charCodeAt(0)); };
+async function enablePush() {
+  const btn = $('#push-on');
+  try {
+    btn.disabled = true;
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Activa las notificaciones para este sitio en tu navegador.');
+    await navigator.serviceWorker.register('/sw.js');
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await api('/api/public/push-key');
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(key) });
+    await api(`/api/public/orders/${encodeURIComponent(token)}/push`, { method: 'POST', body: { subscription: sub.toJSON() } });
+    localStorage.setItem(PUSH_KEY, '1');
+    btn.textContent = '✓ Activado';
+    toast('🔔 Listo: te avisamos cuando cambie tu pedido');
+  } catch (e) {
+    btn.disabled = false;
+    toast(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone ? 'En iPhone: agrega esta página a tu pantalla de inicio para recibir avisos.' : e.message, 5000);
+  }
 }
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });

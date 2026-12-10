@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { parseScheduled, openNow, nextOpening, scheduleOn, scheduledLabel } from './hours.js';
 import { store, bySort } from './data.js';
 import { ACTIVE_STATUSES } from './store/common.js';
 import { HttpError, round2, str, nowIso, money } from './util.js';
@@ -128,21 +129,9 @@ export function isAvailable(p, cat) {
   return !c || c.active;
 }
 
-/**
- * quote: cotización por distancia calculada en el servidor (quoteDelivery) cuando el envío es por km.
- * staff: pedido capturado por un mesero (modo mesero). Puede ser "comer aquí" con mesa, no exige teléfono
- *        (salvo a domicilio), ignora tienda cerrada / pedido mínimo y puede marcarse como ya pagado.
- */
-export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
-  if (!staff && s.store_open !== '1') throw new HttpError(409, s.closed_message || 'Por ahora no estamos recibiendo pedidos.');
-  input = input || {};
-
-  const rawItems = Array.isArray(input.items) ? input.items : [];
-  if (!rawItems.length) throw new HttpError(400, 'Tu carrito está vacío');
-  if (rawItems.length > 50) throw new HttpError(400, 'Demasiados productos en un solo pedido');
-
+/** Arma los renglones del pedido (precio, opciones validadas) a partir de lo que manda el carrito. */
+export function buildItems(rawItems, cat) {
   const items = [];
-  let subtotal = 0;
   for (const it of rawItems) {
     const p = cat.products.find((x) => x.id === Number(it?.product_id));
     if (!isAvailable(p, cat)) throw new HttpError(400, 'Uno de los productos ya no está disponible. Revisa tu carrito.');
@@ -166,7 +155,6 @@ export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
     }
     const unit_price = round2(p.price + toppings.reduce((a, t) => a + t.price, 0));
     const line_total = round2(unit_price * quantity);
-    subtotal += line_total;
     items.push({
       product_id: p.id,
       name: p.name,
@@ -177,9 +165,34 @@ export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
       line_total,
     });
   }
-  subtotal = round2(subtotal);
+  return items;
+}
+
+
+/**
+ * quote: cotización por distancia calculada en el servidor (quoteDelivery) cuando el envío es por km.
+ * staff: pedido capturado por un mesero (modo mesero). Puede ser "comer aquí" con mesa, no exige teléfono
+ *        (salvo a domicilio), ignora tienda cerrada / pedido mínimo y puede marcarse como ya pagado.
+ */
+export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
+  input = input || {};
+  // Programado: el cliente eligió una hora (también sirve para pedir "para cuando abramos")
+  const scheduled_for = staff ? null : parseScheduled(s, input.scheduled_for);
+  if (!staff && s.store_open !== '1') throw new HttpError(409, s.closed_message || 'Por ahora no estamos recibiendo pedidos.');
+  if (!staff && !scheduled_for && !openNow(s)) {
+    const next = nextOpening(s);
+    throw new HttpError(409, `Ahorita estamos cerrados${next ? `; abrimos ${next.label}` : ''}.${scheduleOn(s) ? ' Puedes programar tu pedido para cuando abramos.' : ''}`);
+  }
+
+  const rawItems = Array.isArray(input.items) ? input.items : [];
+  if (!rawItems.length) throw new HttpError(400, 'Tu carrito está vacío');
+  if (rawItems.length > 50) throw new HttpError(400, 'Demasiados productos en un solo pedido');
+
+  const items = buildItems(rawItems, cat);
+  const subtotal = round2(items.reduce((a, i) => a + i.line_total, 0));
 
   const minOrder = Number(s.min_order) || 0;
+
   if (!staff && minOrder > 0 && subtotal < minOrder) {
     throw new HttpError(400, `El pedido mínimo es de ${money(minOrder, s)}`);
   }
@@ -250,6 +263,7 @@ export function buildOrder(input, s, cat, { quote = null, staff = null } = {}) {
     location,
     delivery_fee, subtotal, total, payment_method, cash_amount,
     notes: str(input.notes, 500) || null,
+    ...(scheduled_for ? { scheduled_for } : {}),
     items,
   };
 }
@@ -335,6 +349,9 @@ export function present(o) {
     discount: o.discount || 0,
     coupon: o.coupon || null,
     loyalty_reward: o.loyalty_reward || null,
+    scheduled_for: o.scheduled_for || null,
+    receipt_url: o.receipt_url || null,
+    driver: o.driver || null,
     total: o.total,
     items: o.items,
     edited_at: o.edits?.length ? o.edits[o.edits.length - 1].at : null,
@@ -411,11 +428,37 @@ export async function updateOrder(id, { status, paid, created_at }) {
  * Los productos no se tocan. El total se recalcula: subtotal + envío (solo a domicilio).
  * Si cambia de/para "comer aquí", se reajustan los desechables del inventario.
  */
-export async function editOrder(id, input = {}) {
+export async function editOrder(id, input = {}, { cat = null } = {}) {
   const order = await store.getOrder(id);
   if (!order) throw new HttpError(404, 'Pedido no encontrado');
-  const before = { ...order, customer: { ...order.customer } };
+  const before = { ...order, customer: { ...order.customer }, items: order.items };
   const has = (k) => input[k] !== undefined;
+
+  // Productos: los que ya estaban conservan su precio (solo cambia la cantidad; 0 = quitar);
+  // los nuevos se arman con los precios y opciones actuales del menú.
+  if (Array.isArray(input.items)) {
+    const next = [];
+    for (const it of input.items.slice(0, 50)) {
+      const qty = Math.floor(Number(it?.quantity));
+      if (it && Number.isInteger(it.index)) {
+        const old = order.items[it.index];
+        if (!old) throw new HttpError(400, 'Uno de los productos del pedido no existe');
+        if (!(qty >= 0 && qty <= 50)) throw new HttpError(400, `Cantidad inválida para "${old.name}"`);
+        if (qty > 0) next.push({ ...old, quantity: qty, line_total: round2(old.unit_price * qty) });
+      } else {
+        if (!cat) throw new HttpError(500, 'Falta el menú para agregar productos');
+        next.push(...buildItems([it], cat));
+      }
+    }
+    if (!next.length) throw new HttpError(400, 'El pedido debe tener al menos un producto (para quitarlo todo, cancélalo)');
+    order.items = next;
+    order.subtotal = round2(next.reduce((a, i) => a + i.line_total, 0));
+    if (order.discount) order.discount = Math.min(order.discount, order.subtotal);
+  }
+  if (has('driver')) {
+    const d = str(input.driver, 40);
+    if (d) order.driver = d; else delete order.driver;
+  }
 
   if (has('customer_name')) {
     const name = str(input.customer_name, 80);
@@ -468,12 +511,13 @@ export async function editOrder(id, input = {}) {
 
   // Desechables: solo se descuentan si no es para comer aquí
   const wasDine = before.fulfillment === 'dine_in', isDine = order.fulfillment === 'dine_in';
-  if (wasDine !== isDine && order.stock_applied === true && order.status !== 'cancelado') {
+  const itemsChanged = JSON.stringify(before.items) !== JSON.stringify(order.items);
+  if ((wasDine !== isDine || itemsChanged) && order.stock_applied === true && order.status !== 'cancelado') {
     await syncStock(before, +1);
     await syncStock(order, -1);
   }
 
-  const changed = ['fulfillment', 'address', 'address_ref', 'table', 'delivery_fee', 'total', 'payment_method', 'cash_amount', 'notes', 'paid', 'created_at']
+  const changed = ['fulfillment', 'address', 'address_ref', 'table', 'delivery_fee', 'total', 'payment_method', 'cash_amount', 'notes', 'paid', 'created_at', 'driver', 'items']
     .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(order[k] ?? null));
   if (before.customer.name !== order.customer.name) changed.push('customer_name');
   if (before.customer.phone !== order.customer.phone) changed.push('customer_phone');
@@ -506,6 +550,8 @@ export function publicOrder(o, s) {
     discount: o.discount || 0,
     coupon: o.coupon?.code || null,
     loyalty_reward: o.loyalty_reward || null,
+    scheduled_for: o.scheduled_for || null,
+    receipt_url: o.receipt_url || null,
     total: o.total,
     review_url: o.status === 'entregado' ? s.google_review_url || '' : '',
     bank_info: o.payment_method === 'transfer' ? s.bank_info : null,
@@ -582,6 +628,7 @@ export function formatDriverText(o, s) {
   } else {
     L.push('🏪 *Recoge en tienda*');
   }
+  if (o.scheduled_for) L.push(`⏰ *Entregar:* ${scheduledLabel(o.scheduled_for)}`);
   L.push(`📦 *Lleva:* ${o.items.map((it) => `${it.quantity}x ${it.name}`).join(', ')}`);
   if (o.paid) {
     L.push(`✅ *Ya pagado* (${PAYMENT_LABELS[o.payment_method].toLowerCase()}) · no cobrar`);
@@ -609,6 +656,7 @@ export function formatOrderText(o, s, { baseUrl = '', forCustomer = false } = {}
     L.push(`🥣 NUEVO PEDIDO #${o.id}`);
   }
   if (!forCustomer && o.source === 'mesero') L.push(`🧑‍🍳 Lo tomó: ${o.taken_by || 'mesero'}`);
+  if (o.scheduled_for) L.push(`⏰ ${forCustomer ? 'Lo quiero' : 'PROGRAMADO para'} ${scheduledLabel(o.scheduled_for)}`);
   L.push(`Cliente: ${o.customer.name}${o.customer.phone ? ` · ${o.customer.phone}` : ''}`);
   if (o.fulfillment === 'dine_in') {
     L.push(`🍽️ Comer aquí${o.table ? ` · Mesa ${o.table}` : ' (en el local)'}`);

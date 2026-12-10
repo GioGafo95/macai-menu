@@ -51,6 +51,24 @@ export async function subscriptionCount() {
 }
 
 /**
+ * Manda una notificación a suscripciones sueltas (ej. el cliente que sigue su pedido).
+ * Devuelve los endpoints que ya no existen para quitarlos.
+ */
+export async function sendPushTo(subs, payload) {
+  if (!subs?.length) return { ok: 0, gone: [] };
+  await publicKey();
+  const doc = (await store.getDoc(KEY))?.data;
+  const options = { vapidDetails: { subject: doc.subject || 'https://pedidos.macai.com.mx', ...doc.vapid }, TTL: 60 * 60, urgency: 'high', timeout: 10_000 };
+  const gone = [];
+  const results = await Promise.allSettled(subs.map((s) => webpush.sendNotification(s, JSON.stringify(payload), options).catch((e) => {
+    if (e.statusCode === 404 || e.statusCode === 410) gone.push(s.endpoint);
+    throw e;
+  })));
+  return { ok: results.filter((r) => r.status === 'fulfilled').length, gone };
+}
+export { validSub };
+
+/**
  * Manda una notificación a todos los celulares suscritos. Quita los que ya no existen (desinstalados).
  * payload: { title, body, url, tag }
  */

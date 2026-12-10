@@ -18,7 +18,7 @@ let menu = null;          // respuesta de /api/public/menu (o /api/mesero/menu)
 let S = {};               // ajustes públicos
 let SEASON = '';          // tema de temporada activo ('navidad' o '')
 let cart = store.get(CART_KEY, []);
-const BLANK = { customer_name: '', customer_phone: '', address: '', address_ref: '', zone_id: '', location: null, fulfillment: '', payment_method: '', cash_amount: '', notes: '', table: '', paid: false, order_date: '' };
+const BLANK = { customer_name: '', customer_phone: '', address: '', address_ref: '', zone_id: '', location: null, fulfillment: '', payment_method: '', cash_amount: '', notes: '', table: '', paid: false, order_date: '', when: '', scheduled_for: '' };
 const checkout = Object.assign(
   { ...BLANK },
   store.get(CUSTOMER_KEY, {}),
@@ -67,7 +67,8 @@ async function init() {
     `<span class="way"><span aria-hidden="true">${i}</span> <b>${esc(t)}</b>${s ? ` <span class="muted">${esc(s)}</span>` : ''}</span>`).join('<span class="way-dot" aria-hidden="true">·</span>')}</div>` : '';
 
   if (!open) {
-    $('#closed').textContent = S.closed_message || 'Por ahora estamos cerrados.';
+    $('#closed').textContent = (S.store_switch === '1' && S.next_open ? `Ahorita estamos cerrados; abrimos ${S.next_open}.` : S.closed_message || 'Por ahora estamos cerrados.')
+      + (canOrder() ? ' Puedes hacer tu pedido y programarlo para cuando abramos ⏰' : '');
     $('#closed').classList.remove('hidden');
   }
 
@@ -462,7 +463,7 @@ function openProduct(p, editKey, preselect) {
   for (const id of editing?.toppings || []) counts.set(id, (counts.get(id) || 0) + 1);
   // Abierto desde un sabor de la portada: ese sabor ya viene elegido
   if (!editing && preselect && groups.some((g) => g.options.some((o) => o.id === preselect))) counts.set(preselect, 1);
-  const closed = !STAFF && S.store_open !== '1';
+  const closed = !canOrder();
 
   const sheet = openSheet(`
     <div class="sheet-head">
@@ -656,7 +657,7 @@ function openCombo(p, editKey, preselect) {
     return m;
   });
   if (!editing && preselect && groups.some((g) => g.options.some((o) => o.id === preselect))) counts[0].set(preselect, 1);
-  const closed = !STAFF && S.store_open !== '1';
+  const closed = !canOrder();
 
   const partHtml = (k) => `
     <section class="combo-part" data-part="${k}">
@@ -919,6 +920,9 @@ function renderCartBar() {
 $('#open-cart').addEventListener('click', () => openCart());
 
 const byDistance = () => S.delivery_mode === 'distance';
+/** Se puede pedir: abierto ahorita o, si está cerrado, se puede programar para cuando abramos. */
+const canOrder = () => STAFF || S.store_open === '1' || (S.schedule_enabled === '1' && (S.schedule_slots || []).length > 0);
+const scheduleOnly = () => !STAFF && S.store_open !== '1';
 const storePoint = () => ({ lat: Number(S.store_lat), lng: Number(S.store_lng) });
 let quote = null; // cotización del envío por distancia (la última que dio el servidor)
 
@@ -996,8 +1000,8 @@ function openCart() {
     </div>
     <div class="sheet-foot">
       ${STAFF ? '<button class="btn btn-lg btn-block" data-next>Continuar</button>' : `
-      <button class="btn btn-lg btn-block" data-next ${S.store_open !== '1' || (Number(S.min_order) > 0 && subtotal() < Number(S.min_order)) ? 'disabled' : ''}>
-        ${S.store_open !== '1' ? 'Estamos cerrados' : 'Continuar'}
+      <button class="btn btn-lg btn-block" data-next ${!canOrder() || (Number(S.min_order) > 0 && subtotal() < Number(S.min_order)) ? 'disabled' : ''}>
+        ${!canOrder() ? 'Estamos cerrados' : S.store_open !== '1' ? '⏰ Programar pedido' : 'Continuar'}
       </button>`}
     </div>`);
 
@@ -1116,6 +1120,18 @@ function openCheckout() {
         ].filter(Boolean).join('\n')}</div>` : ''}
       </div>
 
+      ${!STAFF && S.schedule_enabled === '1' && (S.schedule_slots || []).length ? `<div class="field">
+        <span class="label">¿Para cuándo?</span>
+        <div class="choice-row">
+          <button type="button" class="choice" data-when="now" ${scheduleOnly() ? 'disabled' : ''}><span class="ico">⚡</span><strong>Lo antes posible</strong><small>${scheduleOnly() ? 'Ahorita estamos cerrados' : 'Empezamos ya'}</small></button>
+          <button type="button" class="choice" data-when="later"><span class="ico">⏰</span><strong>Programar</strong><small>Elige día y hora</small></button>
+        </div>
+        <select class="input" name="scheduled_for" data-when-select style="margin-top:8px">
+          <option value="">Elige la hora…</option>
+          ${[...new Set(S.schedule_slots.map((x) => x.day))].map((d) => `<optgroup label="${esc(d)}">${S.schedule_slots.filter((x) => x.day === d)
+            .map((x) => `<option value="${esc(x.at)}" ${checkout.scheduled_for === x.at ? 'selected' : ''}>${esc(d)} · ${esc(x.time)}</option>`).join('')}</optgroup>`).join('')}
+        </select>
+      </div>` : ''}
       <div class="field">
         <span class="label">Método de pago</span>
         <div class="choice-row">
@@ -1173,6 +1189,9 @@ function openCheckout() {
 
   function update() {
     $$('[data-ful]', sheet).forEach((b) => b.classList.toggle('active', b.dataset.ful === checkout.fulfillment));
+    if (scheduleOnly()) checkout.when = 'later';
+    $$('[data-when]', sheet).forEach((b) => b.classList.toggle('active', b.dataset.when === (checkout.when || 'now')));
+    $('[data-when-select]', sheet)?.classList.toggle('hidden', checkout.when !== 'later');
     if (checkout.payment_method === 'card' && checkout.fulfillment === 'delivery') checkout.payment_method = '';
     $$('[data-pay]', sheet).forEach((b) => b.classList.toggle('active', b.dataset.pay === checkout.payment_method));
     $('[data-pay="card"]', sheet)?.classList.toggle('hidden', checkout.fulfillment === 'delivery');
@@ -1389,6 +1408,7 @@ function openCheckout() {
     if (t.dataset.ful) { checkout.fulfillment = t.dataset.ful; sync(); update(); }
     if (t.dataset.pay) { checkout.payment_method = t.dataset.pay; sync(); update(); }
     if ('couponApply' in t.dataset) applyCouponCode();
+    if (t.dataset.when) { checkout.when = t.dataset.when; update(); if (t.dataset.when === 'later') $('[data-when-select]', sheet)?.focus(); }
     if ('search' in t.dataset) doSearch();
     if (t.dataset.result) {
       const list = $('[data-results]', sheet);
@@ -1437,6 +1457,8 @@ function openCheckout() {
       } else if (menu.zones.length && !checkout.zone_id) return fail('Elige tu zona de entrega', 'zone_id');
       if (checkout.address.trim().length < 5) return fail('Escribe tu dirección completa', 'address');
     }
+    const scheduled = !STAFF && checkout.when === 'later';
+    if (scheduled && !checkout.scheduled_for) return fail('Elige para qué hora quieres tu pedido', 'scheduled_for');
     if (!checkout.payment_method) return fail('Elige un método de pago');
 
     const btn = $('[data-submit]', sheet);
@@ -1459,6 +1481,7 @@ function openCheckout() {
           cash_amount: checkout.payment_method === 'cash' && checkout.cash_amount ? Number(checkout.cash_amount) : null,
           notes: checkout.notes,
           ...(coupon ? { coupon_code: coupon.code } : {}),
+          ...(scheduled ? { scheduled_for: checkout.scheduled_for } : {}),
           ...(checkout.fulfillment === 'dine_in' ? { table: checkout.table } : {}),
           ...(STAFF ? { paid: !!checkout.paid, taken_by: store.get(WAITER_KEY, '') } : {}),
           ...(STAFF && staffAdmin && checkout.order_date ? { created_at: new Date(checkout.order_date).toISOString() } : {}),
@@ -1478,6 +1501,10 @@ function openCheckout() {
       if (STAFF && e.status === 401) { closeSheet(); return staffLogin(); }
       fail(e.message);
       if (/cup[oó]n/i.test(e.message)) { coupon = null; update(); }
+      if (/hora ya no|cerrados/i.test(e.message)) {
+        menu = await api(`${API}/menu`).catch(() => menu);
+        S = menu.settings;
+      }
       if (/disponible|carrito/i.test(e.message)) {
         // El menú cambió: recargar datos
         menu = await api(`${API}/menu`).catch(() => menu);
@@ -1508,18 +1535,20 @@ function staffLogin() {
       <img src="/logo.png" alt="Macaí Bowls" class="staff-login-logo">
       <h2>Modo mesero</h2>
       <p class="muted">Entra con la contraseña de meseros que te dio el encargado.</p>
+      <input class="input" name="user" autocomplete="username" placeholder="Tu usuario (opcional)">
       <input class="input" type="password" name="password" autocomplete="current-password" placeholder="Contraseña" required>
       <div class="error-msg hidden" data-error role="alert"></div>
       <button class="btn btn-lg btn-block">Entrar</button>
     </form>`;
   const form = $('#staff-login');
-  form.elements.password.focus();
+  form.elements.user.focus();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = $('button', form);
     btn.disabled = true;
     try {
-      await api(`${API}/login`, { method: 'POST', body: { password: form.elements.password.value } });
+      const res = await api(`${API}/login`, { method: 'POST', body: { user: form.elements.user.value.trim(), password: form.elements.password.value } });
+      if (res.name) store.set(WAITER_KEY, res.name);
       init();
     } catch (ex) {
       btn.disabled = false;

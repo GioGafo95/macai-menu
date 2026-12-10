@@ -6,6 +6,12 @@ import { catalogWithStock } from '../inventory.js';
 import { livePromos, withPromoBonuses } from '../promos.js';
 import { applyCoupon, countCouponUse, evaluateCoupon, couponLabel } from '../coupons.js';
 import { loyaltyOn, loyaltyFor } from '../loyalty.js';
+import { openNow, nextOpening, scheduleOn, scheduleSlots } from '../hours.js';
+import { subscribeCustomer } from '../customer-notify.js';
+import { publicKey } from '../push.js';
+import { notifyReceipt } from '../notify.js';
+import { store } from '../data.js';
+import multer from 'multer';
 import { placesEnabled, autocomplete as placesAutocomplete, details as placeDetails } from '../places.js';
 import { notifyNewOrder } from '../notify.js';
 import { HttpError, rateLimit, settle, baseUrlOf } from '../util.js';
@@ -25,6 +31,12 @@ export async function menuPayload() {
   const cat = withPromoBonuses(await catalogWithStock(rawCat, s)); // lo agotado no se muestra; promos que regalan opciones
   const settings = Object.fromEntries(PUBLIC_KEYS.map((k) => [k, s[k]]));
   settings.address_search = placesEnabled(s) ? 'google' : 'osm';
+  // Abierto "ahorita" (interruptor + horario automático) y horarios para programar
+  settings.store_open = openNow(s) ? '1' : '0';
+  settings.store_switch = s.store_open;
+  settings.next_open = nextOpening(s)?.label || '';
+  settings.schedule_enabled = scheduleOn(s) && s.store_open === '1' ? '1' : '0';
+  settings.schedule_slots = settings.schedule_enabled === '1' ? scheduleSlots(s) : [];
 
   const categories = cat.categories.filter((c) => c.active).sort(bySort).map(({ id, name }) => ({ id, name }));
   const groups = {};
@@ -125,6 +137,31 @@ r.post('/coupon', rateLimit({ windowMs: 10 * 60_000, max: 30, message: 'Demasiad
   });
   res.set('Cache-Control', 'no-store');
   res.json({ code: coupon.code, type: coupon.type, value: coupon.value, min_subtotal: coupon.min_subtotal || 0, label: couponLabel(coupon), discount });
+});
+
+// Comprobante de transferencia: el cliente sube la foto desde la página de su pedido
+const receiptUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => (RECEIPT_EXT[file.mimetype] ? cb(null, true) : cb(new HttpError(400, 'Sube una foto (JPG, PNG o WEBP) de tu comprobante'))),
+});
+const RECEIPT_EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+r.post('/orders/:token/receipt', rateLimit({ windowMs: 10 * 60_000, max: 10, message: 'Demasiados intentos. Espera unos minutos.' }), receiptUpload.single('image'), async (req, res) => {
+  const order = await store.getOrderByToken(req.params.token);
+  if (!order) throw new HttpError(404, 'Pedido no encontrado');
+  if (order.payment_method !== 'transfer' || order.status === 'cancelado') throw new HttpError(400, 'Este pedido no es por transferencia');
+  if (!req.file) throw new HttpError(400, 'No se recibió ninguna foto');
+  order.receipt_url = await store.saveUpload(req.file.buffer, RECEIPT_EXT[req.file.mimetype], req.file.mimetype);
+  order.receipt_at = new Date().toISOString();
+  await store.putOrder(order);
+  await notifyReceipt(order);
+  res.status(201).json({ receipt_url: order.receipt_url });
+});
+
+// Avisos push al cliente cuando cambia el estado de su pedido
+r.get('/push-key', async (req, res) => res.json({ key: await publicKey() }));
+r.post('/orders/:token/push', rateLimit({ windowMs: 10 * 60_000, max: 20, message: 'Demasiados intentos.' }), async (req, res) => {
+  res.json(await subscribeCustomer(req.params.token, req.body?.subscription));
 });
 
 // Tarjeta de lealtad: sellos de un teléfono
