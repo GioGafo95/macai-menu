@@ -9,7 +9,7 @@
     "dev": "node --watch --env-file-if-exists=.env server/index.js",
     "cargar-menu": "node --env-file-if-exists=.env scripts/cargar-menu.mjs",
     "test": "node scripts/smoke-test.mjs",
-    "test:unit": "node --test test/"
+    "test:unit": "node --test \"test/**/*.test.js\""
   },
   "engines": {
     "node": ">=22.13"
