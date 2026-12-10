@@ -107,7 +107,8 @@ $('#store-open').addEventListener('change', async (e) => {
  * La sección elegida se recuerda. Las direcciones viejas (#toppings, #delivery) siguen funcionando.
  */
 const SECTIONS = {
-  menu: [['products', '🥗 Productos'], ['toppings', '🧩 Toppings y opciones'], ['promos', '🏷️ Promos']],
+  menu: [['products', '🥗 Productos'], ['toppings', '🧩 Toppings y opciones'], ['promos', '🏷️ Promos'], ['coupons', '🎟️ Cupones']],
+  reports: [['cash', '💵 Corte de caja'], ['sales', '📈 Ventas'], ['customers', '👥 Clientes']],
   inventory: [['stock', '📦 Existencias'], ['purchases', '🧾 Compras'], ['costs', '💰 Costos y ganancia']],
   settings: [['general', '🏪 Negocio y pagos'], ['delivery', '🛵 Envío y entrega'], ['notify', '🔔 Avisos'], ['staff', '🧑‍🍳 Meseros y acceso'], ['api', '🔌 Integraciones']],
 };
@@ -122,8 +123,9 @@ const setSection = (t, s) => store.set(`adm_sec_${t}`, s);
 const renderSettingsSection = () => (sectionOf('settings') === 'delivery' ? renderDelivery() : renderSettings());
 const TABS = {
   orders: renderOrders,
-  menu: () => (sectionOf('menu') === 'toppings' ? renderToppings() : sectionOf('menu') === 'promos' ? renderPromos() : renderMenu()),
+  menu: () => ({ toppings: renderToppings, promos: renderPromos, coupons: renderCoupons }[sectionOf('menu')] || renderMenu)(),
   inventory: () => renderInventory(),
+  reports: () => (sectionOf('reports') === 'sales' ? renderSalesReport() : sectionOf('reports') === 'customers' ? renderCustomers() : renderCash()),
   settings: renderSettingsSection,
 };
 
@@ -588,7 +590,7 @@ function collect(form, fields, { checkboxAs = 'bool' } = {}) {
   const out = {};
   for (const f of fields) {
     if (f.type === 'checks') {
-      out[f.name] = $$(`[data-checks="${f.name}"] input:checked`, form).map((i) => Number(i.value));
+      out[f.name] = $$(`[data-checks="${f.name}"] input:checked`, form).map((i) => (f.strings ? i.value : Number(i.value)));
     } else if (f.type === 'checkbox') {
       const c = form.elements[f.name].checked;
       out[f.name] = checkboxAs === 'flag' ? (c ? '1' : '0') : c;
@@ -753,6 +755,9 @@ async function renderMenu() {
     { name: 'combo_count', label: 'Combo: ¿cuántas piezas arma el cliente?', type: 'number', step: '1',
       hint: 'Ej. 2 para "2 mini bowls": el cliente elige sabor y toppings de cada uno por separado. Deja 0 si es un producto normal. Las opciones incluidas cuentan por cada pieza.' },
     { name: 'combo_label', label: 'Nombre de cada pieza del combo', placeholder: 'Ej. Mini bowl', hint: 'Se ve como "Mini bowl 1", "Mini bowl 2".' },
+    { name: 'tags', label: 'Etiquetas (se ven en la tarjeta del producto)', type: 'checks', strings: true, options: [
+      { value: 'vegano', label: '🌱 Vegano' }, { value: 'sin_gluten', label: '🌾 Sin gluten' }, { value: 'sin_azucar', label: '🍯 Sin azúcar añadida' },
+      { value: 'proteina', label: '💪 Alto en proteína' }, { value: 'nuevo', label: '✨ Nuevo' }] },
     { name: 'allow_notes', label: 'Permitir notas del cliente (ej. "sin plátano")', type: 'checkbox' },
     { name: 'featured', label: 'Marcar como favorito ⭐', type: 'checkbox' },
     { name: 'active', label: 'Disponible (visible en el menú)', type: 'checkbox' },
@@ -865,6 +870,9 @@ async function renderPromos() {
     { name: 'counter_total', label: 'Contador de regalos: ¿cuántos hay? (opcional)', type: 'number', step: '1',
       hint: 'Ej. 30 → en la página sale "Quedan 30 de 30 lates" y baja cada vez que presionas "Entregué 1". Vacío o 0 = sin contador.' },
     { name: 'counter_label', label: '¿Qué se regala?', placeholder: 'lates' },
+    { name: 'bonus_included', label: '🎁 Regalo automático: toppings extra gratis (opcional)', type: 'number', step: '1',
+      hint: 'Ej. 1 = mientras la promo esté activa, los productos marcados abajo incluyen 1 topping más sin costo (se descuenta solo al cobrar). 0 = sin regalo.' },
+    { name: 'bonus_product_ids', label: 'Productos con el topping gratis', type: 'checks', options: products.map((p) => ({ value: p.id, label: p.name })) },
     { name: 'product_id', label: 'Al tocarla abre el producto…', type: 'select',
       options: [{ value: '', label: '— Ninguno (solo informativa) —' }, ...products.map((p) => ({ value: p.id, label: `${p.name} · ${money(p.price)}${p.active ? '' : ' (oculto)'}` }))],
       hint: 'Para que el cliente la pueda pedir: crea el combo como producto en Menú → Productos (ej. "Promo 2 mini bowls", $150, con sus opciones) y elígelo aquí.' },
@@ -877,7 +885,7 @@ async function renderPromos() {
   const editPromo = (p) => openForm({
     title: p ? 'Editar promo' : 'Nueva promo',
     fields,
-    values: p ? { ...p, product_id: p.product_id ?? '', price: p.price ?? '', old_price: p.old_price ?? '', layout: p.layout || 'card', counter_total: p.counter_total || '', counter_label: p.counter_label || '' }
+    values: p ? { ...p, product_id: p.product_id ?? '', price: p.price ?? '', old_price: p.old_price ?? '', layout: p.layout || 'card', counter_total: p.counter_total || '', counter_label: p.counter_label || '', bonus_included: p.bonus_included || '', bonus_product_ids: p.bonus_product_ids || [] }
       : { badge: 'Promo', theme: 'naranja', active: true, days: [], sort: promos.length + 1, layout: 'card' },
     onSubmit: async (v) => {
       await A(p ? `/promos/${p.id}` : '/promos', { method: p ? 'PUT' : 'POST', body: v });
@@ -933,6 +941,235 @@ async function renderPromos() {
       toast(input.checked ? 'Promo activada' : 'Promo pausada');
       renderPromos();
     } catch (e) { input.checked = !input.checked; toast(e.message); }
+  }));
+}
+
+/* ================================ Cupones ================================ */
+
+const COUPON_TYPE_LABEL = { percent: '% de descuento', amount: '$ de descuento', free_delivery: 'Envío gratis' };
+const couponText = (c) => (c.type === 'percent' ? `${c.value}% de descuento` : c.type === 'amount' ? `${money(c.value)} de descuento` : 'Envío gratis');
+
+async function renderCoupons() {
+  const coupons = await A('/coupons');
+  const today = ymdLocal();
+  const fields = [
+    { name: 'code', label: 'Código', placeholder: 'Ej. INSTA10', hint: 'Lo que escribe el cliente al pagar. Sin espacios; no importan mayúsculas.' },
+    { name: 'type', label: 'Tipo', type: 'select', options: Object.entries(COUPON_TYPE_LABEL).map(([value, label]) => ({ value, label })) },
+    { name: 'value', label: 'Cuánto descuenta', type: 'number', step: '1', hint: 'Ej. 10 = 10% (o $10 si es "$ de descuento"). En envío gratis no se usa.' },
+    { name: 'min_subtotal', label: 'Pedido mínimo (opcional)', type: 'number', step: '1', hint: 'Ej. 150. Vacío = sin mínimo.' },
+    { name: 'max_uses', label: 'Cuántas veces se puede usar en total (opcional)', type: 'number', step: '1', hint: 'Ej. 50 para los primeros 50. Vacío = sin límite.' },
+    { name: 'once_per_phone', label: 'Una sola vez por cliente (por teléfono)', type: 'checkbox' },
+    { name: 'starts', label: 'Empieza (opcional)', type: 'date' },
+    { name: 'ends', label: 'Termina (opcional)', type: 'date' },
+    { name: 'note', label: 'Nota interna (opcional)', placeholder: 'Ej. para seguidores de Instagram' },
+    { name: 'active', label: 'Activo', type: 'checkbox' },
+  ];
+  const edit = (c) => openForm({
+    title: c ? `Cupón ${c.code}` : 'Nuevo cupón',
+    fields,
+    values: c ? { ...c, min_subtotal: c.min_subtotal || '', max_uses: c.max_uses || '' } : { type: 'percent', value: 10, active: true, once_per_phone: true },
+    onSubmit: async (v) => {
+      await A(c ? `/coupons/${c.id}` : '/coupons', { method: c ? 'PUT' : 'POST', body: v });
+      toast(c ? '✓ Cupón actualizado' : '✓ Cupón creado');
+      renderCoupons();
+    },
+    onDelete: c ? async () => { await A(`/coupons/${c.id}`, { method: 'DELETE' }); toast('Cupón eliminado'); renderCoupons(); } : null,
+    deleteConfirm: c ? `¿Eliminar el cupón ${c.code}? Si solo quieres pausarlo, desmarca "Activo".` : '',
+  });
+  const state = (c) => (!c.active ? 'Pausado' : c.ends && today > c.ends ? 'Vencido' : c.starts && today < c.starts ? 'Programado'
+    : c.max_uses && c.uses >= c.max_uses ? 'Agotado' : '');
+  view.innerHTML = `
+    <div class="view-head"><h2>Cupones</h2><button class="btn" data-new-coupon>+ Nuevo cupón</button></div>
+    <p class="muted" style="margin-top:-4px">Códigos que el cliente escribe al pagar (ej. para Instagram o clientes que no han vuelto). El descuento se calcula solo y sale en el pedido.</p>
+    <div class="panel">
+      ${coupons.length ? coupons.map((c) => `
+        <div class="list-row ${state(c) ? 'inactive' : ''}">
+          <div class="grow">
+            <div class="name"><code class="coupon-code">${esc(c.code)}</code> ${state(c) ? `<span class="inv-chip">${state(c)}</span>` : '<span class="inv-chip s-ok">Activo</span>'}</div>
+            <div class="sub">${esc(couponText(c))}${c.min_subtotal ? ` · desde ${money(c.min_subtotal)}` : ''}${c.once_per_phone ? ' · 1 por cliente' : ''}${c.ends ? ` · hasta ${esc(prettyDay(c.ends, { day: 'numeric', month: 'short' }))}` : ''} · usado ${c.uses || 0}${c.max_uses ? ` de ${c.max_uses}` : ''} ${c.uses === 1 ? 'vez' : 'veces'}${c.note ? ` · ${esc(c.note)}` : ''}</div>
+          </div>
+          <div class="row-actions"><button class="btn btn-ghost btn-sm" data-edit-coupon="${c.id}">Editar</button></div>
+        </div>`).join('') : '<div class="empty"><div class="big">🎟️</div><p>Aún no tienes cupones. Crea uno, por ejemplo <strong>INSTA10</strong> con 10% de descuento.</p></div>'}
+    </div>`;
+  $('[data-new-coupon]', view).addEventListener('click', () => edit());
+  $$('[data-edit-coupon]', view).forEach((b) => b.addEventListener('click', () => edit(coupons.find((c) => c.id === Number(b.dataset.editCoupon)))));
+}
+
+/* ================================ Reportes ================================ */
+
+const ymdLocal = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mazatlan' }).format(d);
+const shiftYmd = (ymd, n) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const prettyDay = (ymd, opts = { weekday: 'long', day: 'numeric', month: 'long' }) => new Date(`${ymd}T12:00:00`).toLocaleDateString('es-MX', opts);
+const FUL_LABEL = { delivery: '🛵 A domicilio', pickup: '🏪 Para llevar', dine_in: '🍽️ Comer aquí' };
+
+/** Barras simples (una sola serie) con tooltip al pasar el dedo/mouse. */
+function barChart(rows, { label, value, fmt = (v) => v, tip }) {
+  const max = Math.max(1, ...rows.map(value));
+  return `<div class="bars" role="img" aria-label="Gráfica de barras">${rows.map((r) => {
+    const v = value(r);
+    return `<div class="bar" title="${esc(tip ? tip(r) : `${label(r)}: ${fmt(v)}`)}"><i style="height:${Math.max(v ? 4 : 0, (v / max) * 100)}%"></i><span>${esc(label(r))}</span></div>`;
+  }).join('')}</div>`;
+}
+
+let cashDate = null;
+async function renderCash() {
+  cashDate ||= ymdLocal();
+  const [rep, history] = await Promise.all([A(`/reports/cash?date=${cashDate}`), A('/reports/cash/history')]);
+  const isToday = cashDate === ymdLocal();
+  const cash = rep.methods.find((m) => m.method === 'cash');
+  view.innerHTML = `
+    <div class="view-head"><h2>Corte de caja</h2>
+      <div class="day-pick">
+        <button class="btn btn-ghost btn-sm" data-day="-1" aria-label="Día anterior">‹</button>
+        <input class="input" type="date" id="cash-date" value="${cashDate}" max="${ymdLocal()}">
+        <button class="btn btn-ghost btn-sm" data-day="1" ${isToday ? 'disabled' : ''} aria-label="Día siguiente">›</button>
+      </div>
+    </div>
+    <p class="muted" style="margin-top:-4px">${esc(prettyDay(cashDate))}${isToday ? ' · hoy' : ''} · sin contar pedidos cancelados${rep.cancelled ? ` (${rep.cancelled} cancelado${rep.cancelled > 1 ? 's' : ''})` : ''}</p>
+    <div class="stats">
+      <div class="stat"><small>Vendido</small><strong>${money(rep.total)}</strong></div>
+      <div class="stat"><small>Pedidos</small><strong>${rep.orders}</strong></div>
+      <div class="stat"><small>Envíos cobrados</small><strong>${money(rep.delivery_fees)}</strong><small>${rep.deliveries} envío${rep.deliveries === 1 ? '' : 's'}</small></div>
+      <div class="stat"><small>Falta por cobrar</small><strong>${money(rep.methods.reduce((a, m) => a + m.unpaid, 0))}</strong></div>
+    </div>
+    <div class="panel">
+      <h3>Por método de pago</h3>
+      <table class="tbl">
+        <thead><tr><th>Método</th><th>Pedidos</th><th>Total</th><th>Cobrado</th><th>Sin cobrar</th></tr></thead>
+        <tbody>${rep.methods.map((m) => `<tr><td>${PAY_ICON[m.method] || '💰'} ${esc(m.label)}</td><td>${m.orders}</td><td>${money(m.total)}</td><td>${money(m.paid)}</td><td${m.unpaid ? ' class="warn"' : ''}>${money(m.unpaid)}</td></tr>`).join('')}</tbody>
+      </table>
+      <div class="muted small" style="margin-top:8px">${rep.by_fulfillment.filter((f) => f.orders).map((f) => `${FUL_LABEL[f.fulfillment]}: ${f.orders} · ${money(f.total)}`).join(' &nbsp;·&nbsp; ') || 'Sin pedidos este día.'}</div>
+    </div>
+    ${rep.unpaid.length ? `
+    <div class="panel">
+      <h3>⚠️ Pedidos sin marcar como pagados (${rep.unpaid.length})</h3>
+      <p class="muted small">Revísalos antes de cerrar: si ya se cobraron, márcalos como pagados en Pedidos (o corrige el método con ✏️ Editar).</p>
+      ${rep.unpaid.map((o) => `<div class="list-row"><div class="grow"><div class="name">#${o.id} · ${esc(o.name || '')}</div><div class="sub">${PAY_ICON[o.payment_method] || ''} ${esc(PAY_LABEL[o.payment_method] || o.payment_method)} · ${esc(STATUS[o.status] || o.status)}</div></div><strong>${money(o.total)}</strong></div>`).join('')}
+    </div>` : ''}
+    <div class="panel">
+      <h3>💵 Cerrar caja</h3>
+      ${rep.close ? `<div class="close-box ${Math.abs(rep.close.difference) < 0.5 ? 'ok' : 'off'}">
+          Cerrada ${esc(new Date(rep.close.closed_at).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' }))}: contaste <strong>${money(rep.close.counted_cash)}</strong>,
+          se esperaban <strong>${money(rep.close.expected_cash)}</strong> →
+          ${Math.abs(rep.close.difference) < 0.5 ? '✅ cuadra' : rep.close.difference > 0 ? `sobran <strong>${money(rep.close.difference)}</strong>` : `faltan <strong>${money(-rep.close.difference)}</strong>`}
+          ${rep.close.notes ? `<div class="small">📝 ${esc(rep.close.notes)}</div>` : ''}</div>` : ''}
+      <p class="muted small">Efectivo esperado en caja (pedidos en efectivo marcados como pagados): <strong>${money(rep.expected_cash)}</strong>${cash.unpaid ? ` · hay ${money(cash.unpaid)} en efectivo sin marcar como pagado` : ''}. No incluye el fondo de caja inicial.</p>
+      <form class="close-form" data-close-form>
+        ${fieldHtml({ name: 'counted_cash', label: 'Efectivo que contaste', type: 'number', step: '0.5' }, rep.close?.counted_cash ?? '')}
+        ${fieldHtml({ name: 'notes', label: 'Nota (opcional)', placeholder: 'Ej. se pagó $50 de hielo con caja' }, rep.close?.notes ?? '')}
+        <button class="btn" type="submit">${rep.close ? 'Volver a cerrar' : 'Cerrar caja'}</button>
+      </form>
+    </div>
+    ${history.length ? `
+    <div class="panel">
+      <h3>Cierres anteriores</h3>
+      <table class="tbl">
+        <thead><tr><th>Día</th><th>Vendido</th><th>Esperado</th><th>Contado</th><th>Diferencia</th></tr></thead>
+        <tbody>${history.map((c) => `<tr><td><button class="link-btn" data-goto-day="${c.date}">${esc(prettyDay(c.date, { weekday: 'short', day: 'numeric', month: 'short' }))}</button></td><td>${money(c.total)}</td><td>${money(c.expected_cash)}</td><td>${money(c.counted_cash)}</td><td class="${Math.abs(c.difference) < 0.5 ? 'good' : 'warn'}">${Math.abs(c.difference) < 0.5 ? '✓' : (c.difference > 0 ? '+' : '−') + money(Math.abs(c.difference))}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}`;
+
+  const go = (d) => { cashDate = d > ymdLocal() ? ymdLocal() : d; renderCash(); };
+  $$('[data-day]', view).forEach((b) => b.addEventListener('click', () => go(shiftYmd(cashDate, Number(b.dataset.day)))));
+  $$('[data-goto-day]', view).forEach((b) => b.addEventListener('click', () => go(b.dataset.gotoDay)));
+  $('#cash-date', view).addEventListener('change', (e) => e.target.value && go(e.target.value));
+  $('[data-close-form]', view).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const c = await A('/reports/cash/close', { method: 'POST', body: { date: cashDate, counted_cash: f.elements.counted_cash.value, notes: f.elements.notes.value } });
+      toast(Math.abs(c.difference) < 0.5 ? '✅ Caja cerrada: cuadra' : `Caja cerrada: ${c.difference > 0 ? 'sobran' : 'faltan'} ${money(Math.abs(c.difference))}`, 4000);
+      renderCash();
+    } catch (ex) { toast(ex.message); }
+  });
+}
+
+let salesRange = 30;
+async function renderSalesReport() {
+  const to = ymdLocal();
+  const from = salesRange === 'month' ? `${to.slice(0, 8)}01` : shiftYmd(to, -(salesRange - 1));
+  const s = await A(`/reports/sales?from=${from}&to=${to}`);
+  const delta = (v) => (v == null ? '<small class="muted">sin datos antes</small>' : `<small class="${v >= 0 ? 'good' : 'warn'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(v)}% vs. periodo anterior</small>`);
+  const hours = s.by_hour.filter((h, i) => h.orders || (i >= 7 && i <= 22));
+  const peak = s.by_hour.reduce((a, b) => (b.orders > a.orders ? b : a));
+  const bestDay = s.by_weekday.reduce((a, b) => (b.total > a.total ? b : a));
+  view.innerHTML = `
+    <div class="view-head"><h2>Ventas</h2>
+      <div class="seg">${[[7, '7 días'], [30, '30 días'], ['month', 'Este mes'], [90, '90 días']].map(([k, l]) => `<button class="chip${String(salesRange) === String(k) ? ' active' : ''}" data-range="${k}">${l}</button>`).join('')}</div>
+    </div>
+    <p class="muted" style="margin-top:-4px">${esc(prettyDay(s.from, { day: 'numeric', month: 'short' }))} – ${esc(prettyDay(s.to, { day: 'numeric', month: 'short', year: 'numeric' }))}</p>
+    <div class="stats">
+      <div class="stat"><small>Ventas</small><strong>${money(s.total)}</strong>${delta(s.change.total)}</div>
+      <div class="stat"><small>Pedidos</small><strong>${s.orders}</strong>${delta(s.change.orders)}</div>
+      <div class="stat"><small>Ticket promedio</small><strong>${money(s.average)}</strong>${delta(s.change.average)}</div>
+      <div class="stat"><small>Hora pico</small><strong>${peak.orders ? `${peak.hour}:00` : '—'}</strong><small>${s.orders ? `mejor día: ${WD_SHORT[bestDay.weekday]}` : ''}</small></div>
+    </div>
+    <div class="panel"><h3>Ventas por día</h3>
+      ${barChart(s.by_day, { label: (d) => (s.days <= 31 ? String(Number(d.date.slice(8))) : ''), value: (d) => d.total, tip: (d) => `${prettyDay(d.date, { weekday: 'short', day: 'numeric', month: 'short' })}: ${money(d.total)} · ${d.orders} pedido${d.orders === 1 ? '' : 's'}` })}
+    </div>
+    <div class="two-col">
+      <div class="panel"><h3>Pedidos por hora</h3>
+        ${barChart(hours, { label: (h) => String(h.hour), value: (h) => h.orders, tip: (h) => `${h.hour}:00 – ${h.hour}:59: ${h.orders} pedido${h.orders === 1 ? '' : 's'} · ${money(h.total)}` })}
+      </div>
+      <div class="panel"><h3>Por día de la semana</h3>
+        ${barChart(s.by_weekday, { label: (d) => WD_SHORT[d.weekday], value: (d) => d.total, tip: (d) => `${WD_SHORT[d.weekday]}: ${money(d.total)} · ${d.orders} pedidos` })}
+      </div>
+    </div>
+    <div class="two-col">
+      <div class="panel"><h3>Productos más vendidos</h3>
+        ${s.products.length ? `<table class="tbl"><thead><tr><th>Producto</th><th>Vendidos</th><th>Total</th></tr></thead><tbody>
+          ${s.products.map((p) => `<tr><td>${esc(p.name)}</td><td>${p.quantity}</td><td>${money(p.total)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Sin ventas en este periodo.</p>'}
+      </div>
+      <div class="panel"><h3>Cómo pagan y cómo piden</h3>
+        <table class="tbl"><tbody>
+          ${Object.entries(s.methods).map(([k, v]) => `<tr><td>${PAY_ICON[k] || '💰'} ${esc(PAY_LABEL[k] || k)}</td><td>${money(v)}</td><td class="muted">${s.total ? Math.round((v / s.total) * 100) : 0}%</td></tr>`).join('')}
+          ${Object.entries(s.fulfillments).map(([k, v]) => `<tr><td>${FUL_LABEL[k] || esc(k)}</td><td>${v} pedidos</td><td class="muted">${s.orders ? Math.round((v / s.orders) * 100) : 0}%</td></tr>`).join('')}
+        </tbody></table>
+        <p class="muted small" style="margin-top:8px">La ganancia por producto (con costos de recetas) está en Inventario → Costos y ganancia.</p>
+      </div>
+    </div>`;
+  $$('[data-range]', view).forEach((b) => b.addEventListener('click', () => { salesRange = b.dataset.range === 'month' ? 'month' : Number(b.dataset.range); renderSalesReport(); }));
+}
+
+let customerQuery = '';
+async function renderCustomers() {
+  const c = await A(`/reports/customers?q=${encodeURIComponent(customerQuery)}`);
+  const wa = (p) => { const d = p.replace(/\D/g, ''); return `https://wa.me/${d.length === 10 ? '52' + d : d}`; };
+  view.innerHTML = `
+    <div class="view-head"><h2>Clientes</h2></div>
+    <div class="stats">
+      <div class="stat"><small>Clientes</small><strong>${c.customers}</strong></div>
+      <div class="stat"><small>Han repetido</small><strong>${c.repeat}</strong><small>${c.customers ? Math.round((c.repeat / c.customers) * 100) : 0}% de tus clientes</small></div>
+      <div class="stat"><small>Frecuentes sin pedir +30 días</small><strong>${c.inactive}</strong><small>buena lista para mandarles una promo</small></div>
+    </div>
+    <div class="panel">
+      <input class="input" id="cust-q" type="search" placeholder="🔎 Buscar por nombre o teléfono" value="${esc(customerQuery)}">
+      <div class="seg" style="margin:10px 0 2px"><button class="chip active" data-cust-filter="all">Todos</button><button class="chip" data-cust-filter="inactive">Sin pedir +30 días</button><button class="chip" data-cust-filter="new">Una sola vez</button></div>
+      <div class="cust-list">
+        ${c.rows.map((x) => `
+        <div class="list-row" data-cust="${x.orders > 1 && x.days_since > 30 ? 'inactive' : x.orders === 1 ? 'new' : 'regular'}">
+          <div class="grow">
+            <div class="name">${esc(x.name)} ${x.orders >= 5 ? '<span class="inv-chip s-ok">⭐ Frecuente</span>' : ''}</div>
+            <div class="sub">${x.orders} pedido${x.orders === 1 ? '' : 's'} · ${money(x.total)} en total · último hace ${x.days_since} día${x.days_since === 1 ? '' : 's'}${x.favorite ? ` · le gusta: ${esc(x.favorite)}` : ''}</div>
+            ${x.loyalty ? `<div class="sub">🎟️ ${x.loyalty.rewards ? `<strong class="good">¡Tarjeta completa! (${x.loyalty.rewards} premio${x.loyalty.rewards > 1 ? 's' : ''})</strong>` : `${x.loyalty.stamps} de ${x.loyalty.goal} sellos`}</div>` : ''}
+          </div>
+          <div class="row-actions">
+            ${x.loyalty?.rewards ? `<button class="btn btn-sm" data-redeem="${esc(x.phone)}" data-redeem-name="${esc(x.name)}">🎁 Canjear</button>` : ''}
+            <a class="btn btn-ghost btn-sm" href="tel:${esc(x.phone)}">📞</a>
+            <a class="btn btn-light btn-sm" href="${wa(x.phone)}" target="_blank" rel="noopener">WhatsApp</a>
+          </div>
+        </div>`).join('') || '<p class="muted">Aún no hay clientes con teléfono.</p>'}
+      </div>
+    </div>`;
+  let t = null;
+  $('#cust-q', view).addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => { customerQuery = e.target.value; renderCustomers().then(() => { const i = $('#cust-q', view); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 350); });
+  $$('[data-redeem]', view).forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(`¿Entregaste el premio (${c.loyalty?.reward || 'premio'}) a ${b.dataset.redeemName}? Se descuentan ${c.loyalty?.goal} sellos de su tarjeta.`)) return;
+    try { await A('/loyalty/redeem', { method: 'POST', body: { phone: b.dataset.redeem } }); toast('🎁 Premio canjeado'); renderCustomers(); } catch (ex) { toast(ex.message); }
+  }));
+  $$('[data-cust-filter]', view).forEach((b) => b.addEventListener('click', () => {
+    $$('[data-cust-filter]', view).forEach((x) => x.classList.toggle('active', x === b));
+    $$('[data-cust]', view).forEach((row) => row.classList.toggle('hidden', b.dataset.custFilter !== 'all' && row.dataset.cust !== b.dataset.custFilter));
   }));
 }
 
@@ -1173,6 +1410,17 @@ async function renderSettings() {
           { value: 'navidad', label: 'Navidad siempre' },
           { value: 'off', label: 'Apagado' },
         ], hint: 'Nieve, luces, gorro de Santa en el logo y saludo navideño en la página de pedidos.' },
+        { name: 'google_review_url', label: '⭐ Enlace para dejar reseña en Google', placeholder: 'https://maps.app.goo.gl/…',
+          hint: 'Cuando el pedido se marca como Entregado, el cliente ve un botón para dejar su reseña. Vacío = no se muestra.' },
+      ],
+    },
+    {
+      id: 'loyalty', title: '🎟️ Tarjeta de lealtad',
+      desc: 'Cada pedido entregado suma un sello al teléfono del cliente. Al completar la tarjeta se lo indicamos en su pedido y a ti en el aviso; lo canjeas en Reportes → Clientes.',
+      fields: [
+        { name: 'loyalty_enabled', label: 'Activar tarjeta de lealtad', type: 'checkbox' },
+        { name: 'loyalty_goal', label: 'Sellos para ganar', type: 'number', step: '1', hint: 'Ej. 10 pedidos.' },
+        { name: 'loyalty_reward', label: 'Premio', placeholder: 'Ej. Un bowl chico gratis' },
       ],
     },
     {

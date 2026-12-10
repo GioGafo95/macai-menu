@@ -10,6 +10,8 @@ const CART_KEY = STAFF ? 'macai_mesero_cart' : 'macai_cart';
 const CUSTOMER_KEY = STAFF ? 'macai_mesero_prefs' : 'macai_customer';
 const LAST_ORDER_KEY = 'macai_last_order';
 const WAITER_KEY = 'macai_mesero_nombre';
+const LAST_CART_KEY = 'macai_last_cart';
+let coupon = null;        // cupón aplicado en el checkout { code, type, value, label }
 
 let staffAdmin = false;   // modo mesero abierto con la contraseña del admin: puede capturar pedidos pasados
 let menu = null;          // respuesta de /api/public/menu (o /api/mesero/menu)
@@ -331,6 +333,27 @@ function aboutHtml() {
     </footer>`;
 }
 
+/* ---------- Repetir mi último pedido ---------- */
+function lastCart() {
+  const prev = store.get(LAST_CART_KEY, []);
+  return Array.isArray(prev) ? prev.filter((i) => { const info = itemInfo(i); return info && info.opts.length === i.toppings.length; }) : [];
+}
+function repeatHtml() {
+  const prev = lastCart();
+  if (!prev.length || cart.length) return '';
+  const names = prev.map((i) => `${i.quantity > 1 ? `${i.quantity}× ` : ''}${productById(i.product_id).name}`).join(', ');
+  return `<section class="repeat-card">
+    <div><strong>🔁 ¿Lo mismo de la vez pasada?</strong><span class="muted small">${esc(names)}</span></div>
+    <button class="btn btn-sm" data-repeat>Repetir pedido</button>
+  </section>`;
+}
+
+const TAGS = { vegano: '🌱 Vegano', sin_gluten: '🌾 Sin gluten', sin_azucar: '🍯 Sin azúcar añadida', proteina: '💪 Alto en proteína', nuevo: '✨ Nuevo' };
+const tagsHtml = (p) => [
+  ...(p.bonus_included ? [`<span class="tag tag-gift">🎁 ${p.bonus_included > 1 ? `${p.bonus_included} toppings extra` : 'Topping extra'} gratis</span>`] : []),
+  ...(p.tags || []).filter((k) => TAGS[k]).map((k) => `<span class="tag tag-${k}">${TAGS[k]}</span>`),
+].join('');
+
 function renderMenu() {
   const cats = menu.categories.filter((c) => menu.products.some((p) => p.category_id === c.id));
   if (!cats.length) {
@@ -342,7 +365,7 @@ function renderMenu() {
   $('#cats').innerHTML = cats.map((c, i) =>
     `<button class="chip${i === 0 ? ' active' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('');
 
-  $('#menu').innerHTML = (STAFF ? '' : popularHtml()) + cats.map((c) => `
+  $('#menu').innerHTML = (STAFF ? '' : repeatHtml() + popularHtml()) + cats.map((c) => `
     <section>
       <h2 class="section-title" id="cat-${c.id}">${esc(c.name)}</h2>
       <div class="grid">
@@ -350,7 +373,7 @@ function renderMenu() {
           <button class="product" data-product="${p.id}" aria-label="${esc(p.name)}, ${money(p.price)}">
             ${productThumb(p)}
             <div class="product-body">
-              ${p.featured ? '<span class="tag">⭐ Favorito de la casa</span>' : ''}
+              ${p.featured ? '<span class="tag">⭐ Favorito de la casa</span>' : ''}${tagsHtml(p)}
               <h3>${esc(p.name)}</h3>
               <p>${esc(p.description)}</p>
               <div class="product-foot">
@@ -365,6 +388,12 @@ function renderMenu() {
   $$('#menu [data-pop]').forEach((el) => el.addEventListener('click', () =>
     openProduct(productById(Number(el.dataset.pop)), null, Number(el.dataset.popOpt) || undefined)));
   $$('#menu [data-product]').forEach((el) => el.addEventListener('click', () => openProduct(productById(Number(el.dataset.product)))));
+  $('#menu [data-repeat]')?.addEventListener('click', () => {
+    cart = lastCart().map((i) => ({ ...i, key: `${i.key}-r${Date.now()}` }));
+    saveCart();
+    renderMenu();
+    openCart();
+  });
 
   $$('.chip').forEach((chip) => chip.addEventListener('click', () => {
     $(`#cat-${chip.dataset.cat}`).scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -893,6 +922,20 @@ const byDistance = () => S.delivery_mode === 'distance';
 const storePoint = () => ({ lat: Number(S.store_lat), lng: Number(S.store_lng) });
 let quote = null; // cotización del envío por distancia (la última que dio el servidor)
 
+/** Descuento del cupón con el subtotal/envío actuales (el servidor lo vuelve a calcular al crear el pedido). */
+function couponDiscount(sub, fee) {
+  if (!coupon || couponWhyNot(sub)) return 0;
+  if (coupon.type === 'percent') return Math.round(sub * Math.min(100, coupon.value)) / 100;
+  if (coupon.type === 'amount') return Math.min(coupon.value, sub);
+  return checkout.fulfillment === 'delivery' ? fee || 0 : 0;
+}
+function couponWhyNot(sub) {
+  if (!coupon) return '';
+  if (coupon.min_subtotal && sub < coupon.min_subtotal) return `desde ${money(coupon.min_subtotal)}`;
+  if (coupon.type === 'free_delivery' && checkout.fulfillment !== 'delivery') return 'solo a domicilio';
+  return '';
+}
+
 function deliveryFee(sub) {
   if (checkout.fulfillment !== 'delivery') return 0;
   const freeOver = Number(S.free_delivery_over) || 0;
@@ -903,6 +946,22 @@ function deliveryFee(sub) {
     return z ? z.fee : null; // null = falta elegir zona
   }
   return Number(S.delivery_flat_fee) || 0;
+}
+
+/** "¿Le agregas…?": lo primero (o lo más pedido) de las categorías que aún no están en el carrito. */
+function upsellHtml() {
+  const inCart = new Set(cart.map((i) => productById(i.product_id)?.category_id));
+  const popular = (menu.popular || []).map((r) => r.product_id);
+  const rank = (p) => { const i = popular.indexOf(p.id); return i < 0 ? 99 : i; };
+  const picks = [];
+  for (const c of menu.categories) {
+    if (inCart.has(c.id)) continue;
+    const p = menu.products.filter((x) => x.category_id === c.id && !comboCount(x)).sort((a, b) => rank(a) - rank(b))[0];
+    if (p) picks.push(p);
+  }
+  if (!picks.length) return '';
+  return `<div class="upsell"><h4>¿Le agregas algo más?</h4><div class="upsell-row">${picks.slice(0, 4).map((p) => `
+    <button class="upsell-item" data-upsell="${p.id}">${productThumb(p, 'upsell-thumb')}<strong>${esc(p.name)}</strong><span class="price">${shortPrice(p)}</span></button>`).join('')}</div></div>`;
 }
 
 function openCart() {
@@ -929,6 +988,7 @@ function openCart() {
           </div>
         </div>`;
       }).join('')}
+      ${STAFF ? '' : upsellHtml()}
       <button class="btn btn-ghost btn-block" style="margin-top:14px" data-close>+ Agregar más productos</button>
       <div class="totals"><div class="row total"><span>Subtotal</span><span>${money(subtotal())}</span></div></div>
       ${!STAFF && Number(S.min_order) > 0 && subtotal() < Number(S.min_order)
@@ -958,6 +1018,8 @@ function openCart() {
     } else if (t.dataset.edit) {
       const item = cart.find((i) => i.key === t.dataset.edit);
       openProduct(productById(item.product_id), item.key);
+    } else if (t.dataset.upsell) {
+      openProduct(productById(Number(t.dataset.upsell)));
     } else if ('next' in t.dataset) {
       openCheckout();
     }
@@ -986,6 +1048,7 @@ function openCheckout() {
       <div class="field" data-phone>
         <label for="c-phone">${STAFF ? 'Teléfono del cliente' : 'Teléfono / WhatsApp'} <span class="muted small" data-opt-phone>(opcional)</span></label>
         <input class="input" id="c-phone" name="customer_phone" type="tel" inputmode="tel" autocomplete="${STAFF ? 'off' : 'tel'}" maxlength="20" required value="${esc(checkout.customer_phone)}" placeholder="10 dígitos">
+        ${!STAFF && S.loyalty_enabled === '1' ? '<div class="loyalty-box hidden" data-loyalty></div>' : ''}
       </div>`;
   const fulHtml = `
       <div class="field">
@@ -1081,6 +1144,14 @@ function openCheckout() {
         <textarea class="input" id="c-notes" name="notes" rows="2" maxlength="500" placeholder="Ej. traer cubiertos, tocar el timbre…">${esc(checkout.notes)}</textarea>
       </div>
 
+      ${STAFF ? '' : `<div class="field coupon-field">
+        <label for="c-coupon">¿Tienes un cupón? <span class="muted small">(opcional)</span></label>
+        <div class="coupon-row">
+          <input class="input" id="c-coupon" data-coupon-input maxlength="30" autocomplete="off" autocapitalize="characters" placeholder="Ej. MACAI10" value="${esc(coupon?.code || '')}">
+          <button type="button" class="btn btn-light" data-coupon-apply>${coupon ? 'Quitar' : 'Aplicar'}</button>
+        </div>
+        <div class="small" data-coupon-msg>${coupon ? `✅ ${esc(coupon.label)}` : ''}</div>
+      </div>`}
       <div class="totals" data-totals></div>
       <div class="error-msg hidden" data-error role="alert"></div>
     </form>
@@ -1124,10 +1195,12 @@ function openCheckout() {
 
     const sub = subtotal();
     const fee = deliveryFee(sub);
-    const total = sub + (fee || 0);
+    const disc = couponDiscount(sub, fee);
+    const total = Math.max(0, sub + (fee || 0) - disc);
     $('[data-totals]', sheet).innerHTML = `
       <div class="row"><span>Subtotal</span><span>${money(sub)}</span></div>
       ${checkout.fulfillment === 'delivery' ? `<div class="row"><span>Envío</span><span>${fee === null ? `<span class="muted">${byDistance() ? 'Marca tu ubicación' : 'Elige tu zona'}</span>` : fee > 0 ? money(fee) : 'Gratis'}</span></div>` : ''}
+      ${coupon ? `<div class="row discount"><span>Cupón ${esc(coupon.code)}</span><span>${disc ? `−${money(disc)}` : `<span class="muted small">${couponWhyNot(sub)}</span>`}</span></div>` : ''}
       <div class="row total"><span>Total</span><span>${money(total)}</span></div>
       ${Number(S.free_delivery_over) > 0 && checkout.fulfillment === 'delivery' && sub < Number(S.free_delivery_over)
         ? `<p class="muted small">Agrega ${money(Number(S.free_delivery_over) - sub)} más y tu envío es gratis.</p>` : ''}`;
@@ -1265,8 +1338,47 @@ function openCheckout() {
     }
   }
 
-  form.addEventListener('input', () => { sync(); update(); });
+  form.addEventListener('input', (e) => { if (e.target.matches('[data-coupon-input]')) return; sync(); update(); });
   form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+  $('[data-coupon-input]', sheet)?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCouponCode(); } });
+
+  async function applyCouponCode() {
+    const msg = $('[data-coupon-msg]', sheet);
+    const btn = $('[data-coupon-apply]', sheet);
+    if (coupon) { coupon = null; $('[data-coupon-input]', sheet).value = ''; msg.textContent = ''; btn.textContent = 'Aplicar'; update(); return; }
+    const code = $('[data-coupon-input]', sheet).value.trim();
+    if (!code) return;
+    btn.disabled = true;
+    try {
+      const sub = subtotal();
+      coupon = await api(`${API}/coupon`, { method: 'POST', body: { code, subtotal: sub, delivery_fee: deliveryFee(sub) || 0, fulfillment: checkout.fulfillment, phone: checkout.customer_phone } });
+      msg.innerHTML = `✅ ${esc(coupon.label)}`;
+      msg.className = 'small good';
+      btn.textContent = 'Quitar';
+    } catch (err) {
+      coupon = null;
+      msg.textContent = err.message;
+      msg.className = 'small warn';
+    } finally { btn.disabled = false; update(); }
+  }
+
+  let loyaltyFor = '';
+  async function checkLoyalty() {
+    const box = $('[data-loyalty]', sheet);
+    const digits = checkout.customer_phone.replace(/\D/g, '');
+    if (!box || digits.length < 10 || digits === loyaltyFor) return;
+    loyaltyFor = digits;
+    try {
+      const c = await api(`${API}/loyalty`, { method: 'POST', body: { phone: digits } });
+      box.innerHTML = c.rewards
+        ? `🎁 <strong>¡Tu tarjeta está completa!</strong> Te ganaste: ${esc(c.reward)}. Lo verás en tu pedido; pídelo al recibirlo.`
+        : `<div class="stamps">${Array.from({ length: c.goal }, (_, i) => `<i class="${i < c.stamps ? 'on' : ''}"></i>`).join('')}</div>
+           <span>Llevas <strong>${c.stamps} de ${c.goal}</strong> sellos · te faltan ${c.goal - c.stamps} para: ${esc(c.reward)}</span>`;
+      box.classList.remove('hidden');
+    } catch { box.classList.add('hidden'); }
+  }
+  $('#c-phone', sheet)?.addEventListener('blur', checkLoyalty);
+  checkLoyalty();
   $('#c-search', sheet)?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); doSearch(); }
   });
@@ -1276,6 +1388,7 @@ function openCheckout() {
     if (!t) return;
     if (t.dataset.ful) { checkout.fulfillment = t.dataset.ful; sync(); update(); }
     if (t.dataset.pay) { checkout.payment_method = t.dataset.pay; sync(); update(); }
+    if ('couponApply' in t.dataset) applyCouponCode();
     if ('search' in t.dataset) doSearch();
     if (t.dataset.result) {
       const list = $('[data-results]', sheet);
@@ -1345,12 +1458,15 @@ function openCheckout() {
           payment_method: checkout.payment_method,
           cash_amount: checkout.payment_method === 'cash' && checkout.cash_amount ? Number(checkout.cash_amount) : null,
           notes: checkout.notes,
+          ...(coupon ? { coupon_code: coupon.code } : {}),
           ...(checkout.fulfillment === 'dine_in' ? { table: checkout.table } : {}),
           ...(STAFF ? { paid: !!checkout.paid, taken_by: store.get(WAITER_KEY, '') } : {}),
           ...(STAFF && staffAdmin && checkout.order_date ? { created_at: new Date(checkout.order_date).toISOString() } : {}),
         },
       });
       if (STAFF) return staffSent(res);
+      store.set(LAST_CART_KEY, cart);
+      coupon = null;
       cart = [];
       store.del(CART_KEY);
       store.set(LAST_ORDER_KEY, { token: res.token, id: res.id });
@@ -1361,6 +1477,7 @@ function openCheckout() {
       update();
       if (STAFF && e.status === 401) { closeSheet(); return staffLogin(); }
       fail(e.message);
+      if (/cup[oó]n/i.test(e.message)) { coupon = null; update(); }
       if (/disponible|carrito/i.test(e.message)) {
         // El menú cambió: recargar datos
         menu = await api(`${API}/menu`).catch(() => menu);

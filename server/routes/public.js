@@ -3,7 +3,9 @@ import { getSettings, getCatalog, bySort, PUBLIC_KEYS } from '../data.js';
 import { buildOrder, createOrder, getOrderByToken, publicOrder, activeZones, formatOrderText, formatDriverText, isAvailable, byDistance, estimatedTimeFor, listOrders } from '../orders.js';
 import { quoteDelivery, parsePoint } from '../distance.js';
 import { catalogWithStock } from '../inventory.js';
-import { livePromos } from '../promos.js';
+import { livePromos, withPromoBonuses } from '../promos.js';
+import { applyCoupon, countCouponUse, evaluateCoupon, couponLabel } from '../coupons.js';
+import { loyaltyOn, loyaltyFor } from '../loyalty.js';
 import { placesEnabled, autocomplete as placesAutocomplete, details as placeDetails } from '../places.js';
 import { notifyNewOrder } from '../notify.js';
 import { HttpError, rateLimit, settle, baseUrlOf } from '../util.js';
@@ -20,7 +22,7 @@ r.get('/menu', async (req, res) => {
 /** Menú visible (productos activos, opciones y zonas). Lo usan la página de pedidos y el modo mesero. */
 export async function menuPayload() {
   const [s, rawCat] = await Promise.all([getSettings(), getCatalog()]);
-  const cat = await catalogWithStock(rawCat, s); // lo agotado en inventario no se muestra (si está activado)
+  const cat = withPromoBonuses(await catalogWithStock(rawCat, s)); // lo agotado no se muestra; promos que regalan opciones
   const settings = Object.fromEntries(PUBLIC_KEYS.map((k) => [k, s[k]]));
   settings.address_search = placesEnabled(s) ? 'google' : 'osm';
 
@@ -44,6 +46,7 @@ export async function menuPayload() {
     image: p.image, featured: !!p.featured, allow_notes: !!p.allow_notes,
     included_count: p.included_count || 0, included_value: p.included_value || 0,
     combo_count: Number(p.combo_count) >= 2 ? Number(p.combo_count) : 0, combo_label: p.combo_label || '',
+    tags: p.tags || [], bonus_included: p.bonus_included || 0, bonus_title: p.bonus_title || '',
     groups: (p.group_ids || []).filter((gid) => groups[gid]?.options.length),
   }));
 
@@ -114,6 +117,24 @@ r.get('/promos', async (req, res) => {
   res.json({ promos: livePromos(rawCat, visible) });
 });
 
+// Revisar un cupón antes de confirmar (el descuento final se recalcula al crear el pedido)
+r.post('/coupon', rateLimit({ windowMs: 10 * 60_000, max: 30, message: 'Demasiados intentos. Espera unos minutos.' }), async (req, res) => {
+  const b = req.body || {};
+  const { coupon, discount } = await evaluateCoupon(await getCatalog(), b.code, {
+    subtotal: Number(b.subtotal) || 0, delivery_fee: Number(b.delivery_fee) || 0, fulfillment: b.fulfillment, phone: b.phone,
+  });
+  res.set('Cache-Control', 'no-store');
+  res.json({ code: coupon.code, type: coupon.type, value: coupon.value, min_subtotal: coupon.min_subtotal || 0, label: couponLabel(coupon), discount });
+});
+
+// Tarjeta de lealtad: sellos de un teléfono
+r.post('/loyalty', rateLimit({ windowMs: 10 * 60_000, max: 30, message: 'Demasiadas consultas. Espera unos minutos.' }), async (req, res) => {
+  const s = await getSettings();
+  if (!loyaltyOn(s)) throw new HttpError(404, 'La tarjeta de lealtad no está activa');
+  res.set('Cache-Control', 'no-store');
+  res.json({ ...(await loyaltyFor(s, req.body?.phone)), reward: s.loyalty_reward });
+});
+
 // Buscador de direcciones (Google Places). La clave se queda en el servidor.
 const placesLimit = rateLimit({ windowMs: 10 * 60_000, max: 120, message: 'Demasiadas búsquedas. Espera un momento o toca el mapa.' });
 r.post('/places/autocomplete', placesLimit, async (req, res) => {
@@ -131,14 +152,20 @@ r.post('/places/details', placesLimit, async (req, res) => {
 
 r.post('/orders', rateLimit({ windowMs: 10 * 60_000, max: 15, message: 'Has enviado muchos pedidos seguidos. Intenta en unos minutos o escríbenos por WhatsApp.' }), async (req, res) => {
   const [s, rawCat] = await Promise.all([getSettings(), getCatalog()]);
-  const cat = await catalogWithStock(rawCat, s);
+  const cat = withPromoBonuses(await catalogWithStock(rawCat, s));
   const body = req.body || {};
   let quote = null;
   if (body.fulfillment !== 'pickup' && byDistance(s) && s.delivery_enabled === '1') {
     const point = parsePoint(body.location);
     if (point) quote = { ...(await quoteDelivery(point, s)), ...point };
   }
-  const order = await createOrder(buildOrder(body, s, cat, { quote }));
+  const data = await applyCoupon(buildOrder(body, s, cat, { quote }), rawCat, body.coupon_code);
+  if (loyaltyOn(s)) {
+    const card = await loyaltyFor(s, data.customer.phone).catch(() => null);
+    if (card?.rewards) data.loyalty_reward = s.loyalty_reward || 'Premio de lealtad';
+  }
+  const order = await createOrder(data);
+  if (order.coupon) await countCouponUse(order.coupon.code);
   const baseUrl = s.public_url || baseUrlOf(req);
 
   let whatsapp_url = null;

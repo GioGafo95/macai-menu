@@ -35,6 +35,10 @@ const DEFAULTS = {
   social_instagram: '',
   social_facebook: '',
   social_tiktok: '',
+  loyalty_enabled: '0', // tarjeta de lealtad: un sello por pedido entregado
+  loyalty_goal: '10',
+  loyalty_reward: 'Un bowl chico gratis',
+  google_review_url: 'https://maps.app.goo.gl/R3qCoTrnEU4rwtfU8',
   season_theme: 'auto', // tema de temporada: auto (Navidad 1 dic–6 ene) | navidad | off
   cash_enabled: '1',
   transfer_enabled: '1',
@@ -73,7 +77,7 @@ export const PUBLIC_KEYS = [
   'business_name', 'tagline', 'whatsapp_number', 'currency', 'locale', 'estimated_time', 'pickup_estimated_time',
   'store_open', 'closed_message', 'delivery_enabled', 'delivery_flat_fee', 'free_delivery_over',
   'delivery_mode', 'store_lat', 'store_lng', 'delivery_tiers', 'min_order', 'pickup_enabled', 'dine_in_enabled', 'pickup_address', 'cash_enabled',
-  'activities', 'business_hours', 'social_instagram', 'social_facebook', 'social_tiktok', 'season_theme', 'transfer_enabled', 'card_enabled', 'bank_info',
+  'activities', 'business_hours', 'social_instagram', 'social_facebook', 'social_tiktok', 'season_theme', 'loyalty_enabled', 'loyalty_goal', 'loyalty_reward', 'google_review_url', 'transfer_enabled', 'card_enabled', 'bank_info',
 ];
 
 export const EDITABLE_KEYS = Object.keys(DEFAULTS).filter(

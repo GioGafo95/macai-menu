@@ -326,3 +326,33 @@ select.recipe-unit { padding: 10px 6px; }
 .promo-count-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .pcc-num { font-size: .9rem; }
 .pcc-num b { font-size: 1.25rem; color: var(--orange-strong, #f57a2f); }
+/* ---------- Reportes ---------- */
+.day-pick { display: flex; align-items: center; gap: 6px; }
+.day-pick .input { width: auto; padding: 7px 10px; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.seg .chip { padding: 6px 12px; font-size: .85rem; }
+.stat small.good, .tbl .good, small.good { color: #1d7a43; text-transform: none; letter-spacing: 0; }
+.stat small.warn, .tbl .warn, small.warn { color: #c0392b; text-transform: none; letter-spacing: 0; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.tbl th { text-align: left; font-size: .74rem; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); font-weight: 700; padding: 6px 6px; border-bottom: 1px solid var(--line); }
+.tbl td { padding: 8px 6px; border-bottom: 1px solid var(--line); }
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl td:nth-child(n+2), .tbl th:nth-child(n+2) { text-align: right; white-space: nowrap; }
+.two-col { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.two-col > .panel { margin: 0 0 14px; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 150px; padding-top: 6px; }
+.bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; cursor: default; }
+.bar i { display: block; width: 100%; max-width: 26px; border-radius: 4px 4px 0 0; background: var(--orange, #fe914e); transition: opacity .15s; }
+.bar:hover i { opacity: .7; }
+.bar span { font-size: .66rem; color: var(--muted); height: 12px; line-height: 12px; overflow: hidden; }
+.close-box { padding: 10px 12px; border-radius: 12px; margin-bottom: 10px; font-size: .92rem; }
+.close-box.ok { background: #e8f6ec; color: #1d5f37; }
+.close-box.off { background: #fff1e6; color: #8a4a17; }
+.close-form { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; }
+.close-form .field { margin: 0; }
+.cust-list { margin-top: 6px; }
+.coupon-code { font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff0e5; color: #b8551a; padding: 2px 8px; border-radius: 8px; letter-spacing: .04em; }
+.sub .good, strong.good { color: #1d7a43; }
+
+.coupon-code { font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff0e5; color: #b8551a; padding: 2px 8px; border-radius: 8px; letter-spacing: .04em; }
+.sub .good, strong.good { color: #1d7a43; }

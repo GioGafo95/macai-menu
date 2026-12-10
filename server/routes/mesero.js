@@ -7,6 +7,8 @@ import { notifyNewOrder, notifyOrderUpdated } from '../notify.js';
 import { HttpError, rateLimit, settle, str, baseUrlOf } from '../util.js';
 import { menuPayload } from './public.js';
 import { catalogWithStock } from '../inventory.js';
+import { withPromoBonuses } from '../promos.js';
+import { applyCoupon, countCouponUse } from '../coupons.js';
 
 /**
  * Modo mesero (/mesero/): el personal toma pedidos desde su celular.
@@ -48,7 +50,7 @@ r.post('/delivery-quote', async (req, res) => {
 
 r.post('/orders', async (req, res) => {
   const [s, rawCat] = await Promise.all([getSettings(), getCatalog()]);
-  const cat = await catalogWithStock(rawCat, s);
+  const cat = withPromoBonuses(await catalogWithStock(rawCat, s));
   const body = req.body || {};
   let quote = null;
   if (body.fulfillment === 'delivery' && byDistance(s)) {
@@ -57,7 +59,9 @@ r.post('/orders', async (req, res) => {
   }
   // Solo el admin puede capturar pedidos pasados con su fecha; esos no avisan como pedido nuevo
   const createdAt = req.staffRole === 'admin' ? parseOrderDate(body.created_at) : null;
-  const order = await createOrder(buildOrder(body, s, cat, { quote, staff: { name: body.taken_by } }), { createdAt });
+  const data = await applyCoupon(buildOrder(body, s, cat, { quote, staff: { name: body.taken_by } }), rawCat, body.coupon_code);
+  const order = await createOrder(data, { createdAt });
+  if (order.coupon) await countCouponUse(order.coupon.code);
   if (!createdAt) await settle(notifyNewOrder(order, s.public_url || baseUrlOf(req)), 'notificación');
   res.status(201).json(slim(order));
 });

@@ -595,3 +595,34 @@ button.promo:active { transform: scale(.985); }
 .promo-counter.mini .pc-top { justify-content: flex-start; }
 .promo-counter.mini .pc-num { font-size: 1.3rem; color: inherit; }
 .promo-counter.mini .pc-bar { height: 6px; margin-top: 5px; }
+/* ---------- Cupones, lealtad, repetir pedido, sugerencias, reseña ---------- */
+.coupon-row { display: flex; gap: 8px; }
+.coupon-row .input { flex: 1; text-transform: uppercase; }
+.coupon-row .btn { flex: none; }
+.small.good { color: #1d7a43; margin-top: 4px; }
+.small.warn { color: var(--danger); margin-top: 4px; }
+.totals .row.discount span:last-child { color: #1d7a43; font-weight: 700; }
+.loyalty-box { margin-top: 8px; padding: 10px 12px; border-radius: 14px; background: var(--cyan-soft); color: var(--navy); font-size: .9rem; display: grid; gap: 6px; }
+.stamps { display: flex; gap: 4px; flex-wrap: wrap; }
+.stamps i { width: 18px; height: 18px; border-radius: 50%; border: 2px dashed var(--cyan-ink); opacity: .55; }
+.stamps i.on { background: var(--orange); border: 2px solid var(--orange-strong); opacity: 1; }
+.repeat-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; margin: 4px 0 18px; border: 2px solid var(--orange-soft); }
+.repeat-card > div { display: grid; gap: 2px; min-width: 0; }
+.repeat-card .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repeat-card .btn { flex: none; }
+.tag + .tag { margin-left: 4px; }
+.tag-gift { background: var(--orange-soft); color: var(--orange-strong); }
+.tag-vegano, .tag-sin_gluten, .tag-sin_azucar { background: var(--leaf-soft); color: #2d7a49; }
+.tag-proteina { background: var(--cyan-soft); color: var(--cyan-ink); }
+.upsell { margin-top: 16px; }
+.upsell h4 { margin: 0 0 8px; font-family: var(--font-display); }
+.upsell-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(110px, 1fr); gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.upsell-item { display: grid; gap: 2px; justify-items: start; text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 8px; cursor: pointer; font: inherit; color: inherit; }
+.upsell-item strong { font-size: .85rem; line-height: 1.2; }
+.upsell-item .price { font-size: .82rem; }
+.upsell-thumb { width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; object-fit: cover; display: grid; place-items: center; background: var(--tint, var(--orange-soft)); overflow: hidden; }
+.upsell-thumb svg { width: 70%; height: 70%; }
+.review-card { text-align: center; }
+.review-card .stars { color: #f5b301; font-size: 1.6rem; letter-spacing: 4px; }
+.review-card h2 { margin: 4px 0; }
+.loyalty-win { background: var(--orange-soft); border: 2px solid var(--orange); }

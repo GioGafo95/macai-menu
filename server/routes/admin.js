@@ -9,6 +9,9 @@ import { listOrders, updateOrder, editOrder, getOrder, salesSummary, formatDrive
 import { notifyOrderUpdated, sendTest } from '../notify.js';
 import { publicKey, subscribe, unsubscribe, subscriptionCount } from '../push.js';
 import { PROMO_THEMES, isPromoLive, promoCounter } from '../promos.js';
+import { cashReport, closeCash, cashHistory, salesReport, customersReport } from '../reports.js';
+import { COUPON_TYPES, normCode } from '../coupons.js';
+import { loyaltyOn, loyaltyMap, redeemReward, phoneKey } from '../loyalty.js';
 import { todayLocal } from '../purchases.js';
 import { parseTiers } from '../distance.js';
 import inventoryRoutes from './inventory.js';
@@ -79,6 +82,7 @@ r.delete('/categories/:id', async (req, res) => {
 
 /* ------------------------------ Productos ------------------------------ */
 
+const PRODUCT_TAGS = ['vegano', 'sin_gluten', 'sin_azucar', 'proteina', 'nuevo'];
 const productOut = (p) => ({ ...p, topping_group_ids: p.group_ids || [] });
 
 function applyProductFields(cat, p, b) {
@@ -109,6 +113,7 @@ function applyProductFields(cat, p, b) {
     p.combo_count = n >= 2 ? n : 0;
   }
   if (has('combo_label')) p.combo_label = str(b.combo_label, 30);
+  if (Array.isArray(b.tags)) p.tags = [...new Set(b.tags.map(String))].filter((x) => PRODUCT_TAGS.includes(x));
   if (Array.isArray(b.topping_group_ids)) {
     p.group_ids = [...new Set(b.topping_group_ids.map(Number))].filter((gid) => find(cat.groups, gid));
   }
@@ -198,6 +203,9 @@ function applyPromoFields(cat, p, b) {
     if (!(g >= 0)) throw new HttpError(400, 'Entregados no es válido');
     p.counter_given = Math.min(g, p.counter_total || 0);
   }
+  // Regalo automático: N opciones gratis en los productos elegidos (ej. "topping extra gratis")
+  if (has('bonus_included')) p.bonus_included = Math.max(0, Math.min(5, int(b.bonus_included) || 0));
+  if (Array.isArray(b.bonus_product_ids)) p.bonus_product_ids = [...new Set(b.bonus_product_ids.map(Number))].filter((id) => find(cat.products, id));
 }
 
 // Contador de regalos: delta -1 = se entregó uno (quedan menos), +1 = corregir
@@ -252,6 +260,69 @@ r.delete('/promos/:id', async (req, res) => {
     cat.promos = cat.promos.filter((p) => p.id !== idOf(req));
   });
   res.json({ ok: true });
+});
+
+/* ------------------------------- Cupones ------------------------------- */
+
+function applyCouponFields(cat, c, b) {
+  const has = (k) => b[k] !== undefined;
+  if (has('code')) {
+    const code = normCode(b.code);
+    if (!/^[A-Z0-9_-]{3,30}$/.test(code)) throw new HttpError(400, 'El código debe tener de 3 a 30 letras o números, sin espacios');
+    if ((cat.coupons || []).some((x) => x.code === code && x.id !== c.id)) throw new HttpError(400, 'Ya existe un cupón con ese código');
+    c.code = code;
+  }
+  if (has('type')) c.type = COUPON_TYPES.includes(b.type) ? b.type : 'percent';
+  if (has('value')) c.value = b.value === '' || b.value == null ? 0 : num(b.value, 'El valor');
+  if (c.type === 'percent' && !(c.value > 0 && c.value <= 100)) throw new HttpError(400, 'El porcentaje debe ser de 1 a 100');
+  if (c.type === 'amount' && !(c.value > 0)) throw new HttpError(400, 'Escribe cuánto descuenta el cupón');
+  if (has('min_subtotal')) c.min_subtotal = b.min_subtotal === '' || b.min_subtotal == null ? 0 : num(b.min_subtotal, 'El mínimo');
+  if (has('max_uses')) c.max_uses = b.max_uses === '' || b.max_uses == null ? 0 : Math.max(0, int(b.max_uses));
+  if (has('once_per_phone')) c.once_per_phone = bool(b.once_per_phone);
+  if (has('starts')) c.starts = ymd(b.starts);
+  if (has('ends')) c.ends = ymd(b.ends);
+  if (c.starts && c.ends && c.ends < c.starts) throw new HttpError(400, 'La fecha de fin es antes que la de inicio');
+  if (has('active')) c.active = bool(b.active);
+  if (has('note')) c.note = str(b.note, 120);
+}
+
+r.get('/coupons', async (req, res) => res.json(((await getCatalog()).coupons || []).sort((a, b) => b.id - a.id)));
+
+r.post('/coupons', async (req, res) => {
+  const b = req.body || {};
+  const c = await mutateCatalog((cat) => {
+    cat.coupons ||= [];
+    const row = { id: nextSeq(cat, 'coupon'), code: '', type: 'percent', value: 10, min_subtotal: 0, max_uses: 0, uses: 0, once_per_phone: false, starts: '', ends: '', active: true, note: '' };
+    applyCouponFields(cat, row, { code: '', ...b });
+    cat.coupons.push(row);
+    return row;
+  });
+  res.status(201).json(c);
+});
+
+r.put('/coupons/:id', async (req, res) => {
+  const c = await mutateCatalog((cat) => {
+    const row = must(find(cat.coupons || [], idOf(req)), 'Cupón');
+    applyCouponFields(cat, row, req.body || {});
+    return row;
+  });
+  res.json(c);
+});
+
+r.delete('/coupons/:id', async (req, res) => {
+  await mutateCatalog((cat) => {
+    must(find(cat.coupons || [], idOf(req)), 'Cupón');
+    cat.coupons = cat.coupons.filter((c) => c.id !== idOf(req));
+  });
+  res.json({ ok: true });
+});
+
+/* --------------------------- Tarjeta de lealtad --------------------------- */
+
+r.post('/loyalty/redeem', async (req, res) => {
+  const s = await getSettings();
+  if (!loyaltyOn(s)) throw new HttpError(400, 'Activa la tarjeta de lealtad en Ajustes');
+  res.json(await redeemReward(s, req.body?.phone));
 });
 
 /* ------------------------------- Imágenes ------------------------------- */
@@ -433,6 +504,21 @@ r.patch('/orders/:id', async (req, res) => {
   const order = await updateOrder(idOf(req), { status: b.status, paid: b.paid === undefined ? undefined : bool(b.paid), created_at: b.created_at });
   await settle(notifyOrderUpdated(order), 'webhook');
   res.json(withDriver(order, await getSettings()));
+});
+
+/* ------------------------------- Reportes ------------------------------- */
+r.get('/reports/cash', async (req, res) => res.json(await cashReport(req.query.date ? String(req.query.date) : undefined)));
+r.post('/reports/cash/close', async (req, res) => res.json(await closeCash(String(req.body?.date || ''), req.body || {})));
+r.get('/reports/cash/history', async (req, res) => res.json(await cashHistory()));
+r.get('/reports/sales', async (req, res) => res.json(await salesReport({ from: req.query.from ? String(req.query.from) : undefined, to: req.query.to ? String(req.query.to) : undefined })));
+r.get('/reports/customers', async (req, res) => {
+  const [rep, s] = await Promise.all([customersReport({ q: String(req.query.q || '') }), getSettings()]);
+  if (loyaltyOn(s)) {
+    const { card } = await loyaltyMap(s);
+    for (const row of rep.rows) row.loyalty = card(phoneKey(row.phone));
+    rep.loyalty = { goal: Number(s.loyalty_goal), reward: s.loyalty_reward };
+  }
+  res.json(rep);
 });
 
 // Editar los datos del pedido (cliente, entrega, pago, envío, notas, fecha)

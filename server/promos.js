@@ -36,6 +36,33 @@ export function livePromos(cat, visibleProductIds) {
 }
 
 /**
+ * Promos que regalan opciones (ej. "Topping extra gratis en bowl grande"): mientras están vigentes,
+ * los productos elegidos incluyen `bonus_included` opciones más sin costo. Se aplica igual en el menú
+ * y al cobrar el pedido, así el cliente ve y paga lo mismo.
+ */
+export function withPromoBonuses(cat, today = todayLocal()) {
+  const bonus = new Map();
+  for (const p of cat.promos || []) {
+    const n = Number(p.bonus_included) || 0;
+    if (n <= 0 || !isPromoLive(p, today)) continue;
+    for (const id of p.bonus_product_ids || []) {
+      const cur = bonus.get(id) || { n: 0, title: p.title };
+      bonus.set(id, { n: cur.n + n, title: cur.title });
+    }
+  }
+  if (!bonus.size) return cat;
+  return {
+    ...cat,
+    products: cat.products.map((p) => {
+      const b = bonus.get(p.id);
+      if (!b) return p;
+      // Se regala con el mismo tope por opción que ya tiene el producto; si no tenía incluidas, la opción completa
+      return { ...p, included_count: (p.included_count || 0) + b.n, included_value: p.included_value > 0 ? p.included_value : 9999, bonus_included: b.n, bonus_title: b.title };
+    }),
+  };
+}
+
+/**
  * Contador de regalos ("Quedan 23 de 30 lates"): counter_total = cuántos hay, counter_given = cuántos se han entregado
  * (se descuentan desde el panel → Menú → Promos). null si la promo no lleva contador.
  */

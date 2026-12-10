@@ -71,6 +71,16 @@ function render(o) {
 
     ${o.paid ? '<div class="card"><strong>✅ Pago recibido.</strong> ¡Gracias!</div>' : ''}
 
+    ${o.loyalty_reward && !cancelled ? `<div class="card loyalty-win">🎁 <strong>¡Completaste tu tarjeta de lealtad!</strong><br>Te ganaste: ${esc(o.loyalty_reward)}. Pídelo al recibir tu pedido o en tu próxima visita.</div>` : ''}
+
+    ${o.review_url ? `
+    <div class="card review-card">
+      <div class="stars" aria-hidden="true">★★★★★</div>
+      <h2>¿Qué tal estuvo todo?</h2>
+      <p class="muted" style="margin:0 0 12px">Tu reseña en Google nos ayuda muchísimo a crecer. ¡Toma menos de un minuto!</p>
+      <a class="btn btn-lg btn-block" href="${esc(o.review_url)}" target="_blank" rel="noopener">⭐ Dejar mi reseña en Google</a>
+    </div>` : ''}
+
     <div class="card">
       <h2>Resumen</h2>
       ${o.items.map((i) => `
@@ -85,6 +95,7 @@ function render(o) {
       <div class="totals">
         <div class="row"><span>Subtotal</span><span>${money(o.subtotal)}</span></div>
         ${o.fulfillment === 'delivery' ? `<div class="row"><span>Envío${o.zone ? ` (${esc(o.zone)})` : ''}</span><span>${o.delivery_fee > 0 ? money(o.delivery_fee) : 'Gratis'}</span></div>` : ''}
+        ${o.discount ? `<div class="row discount"><span>Descuento${o.coupon ? ` (${esc(o.coupon)})` : ''}</span><span>−${money(o.discount)}</span></div>` : ''}
         <div class="row total"><span>Total</span><span>${money(o.total)}</span></div>
       </div>
       <div class="box" style="background:#f4f5f2">

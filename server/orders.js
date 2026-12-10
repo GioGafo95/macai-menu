@@ -332,6 +332,9 @@ export function present(o) {
     notes: o.notes ?? null,
     subtotal: o.subtotal,
     delivery_fee: o.delivery_fee,
+    discount: o.discount || 0,
+    coupon: o.coupon || null,
+    loyalty_reward: o.loyalty_reward || null,
     total: o.total,
     items: o.items,
     edited_at: o.edits?.length ? o.edits[o.edits.length - 1].at : null,
@@ -441,7 +444,9 @@ export async function editOrder(id, input = {}) {
   } else if (has('fulfillment')) {
     delete order.table;
   }
-  order.total = round2(order.subtotal + (order.fulfillment === 'delivery' ? order.delivery_fee || 0 : 0));
+  // El cupón de envío gratis deja de aplicar si ya no es a domicilio; los demás descuentos se quedan igual
+  if (order.coupon?.type === 'free_delivery') order.discount = order.fulfillment === 'delivery' ? order.delivery_fee || 0 : 0;
+  order.total = round2(order.subtotal + (order.fulfillment === 'delivery' ? order.delivery_fee || 0 : 0) - (order.discount || 0));
 
   if (has('payment_method')) {
     if (!PAYMENT_METHODS.includes(input.payment_method)) throw new HttpError(400, 'Método de pago inválido');
@@ -498,7 +503,11 @@ export function publicOrder(o, s) {
     items: o.items.map(({ product_id, ...rest }) => rest),
     subtotal: o.subtotal,
     delivery_fee: o.delivery_fee,
+    discount: o.discount || 0,
+    coupon: o.coupon?.code || null,
+    loyalty_reward: o.loyalty_reward || null,
     total: o.total,
+    review_url: o.status === 'entregado' ? s.google_review_url || '' : '',
     bank_info: o.payment_method === 'transfer' ? s.bank_info : null,
     pickup_address: o.fulfillment !== 'delivery' ? s.pickup_address : null,
   };
@@ -622,7 +631,9 @@ export function formatOrderText(o, s, { baseUrl = '', forCustomer = false } = {}
   L.push('');
   L.push(`Subtotal: ${m(o.subtotal)}`);
   if (o.fulfillment === 'delivery') L.push(`Envío: ${o.delivery_fee ? m(o.delivery_fee) : 'Gratis'}`);
+  if (o.discount) L.push(`Descuento${o.coupon ? ` (cupón ${o.coupon.code})` : ''}: −${m(o.discount)}`);
   L.push(`TOTAL: ${m(o.total)}`);
+  if (o.loyalty_reward && !forCustomer) L.push(`🎁 Tarjeta de lealtad completa: ${o.loyalty_reward} (canjéalo en Reportes → Clientes si se lo das)`);
   let pay = `Pago: ${PAYMENT_LABELS[o.payment_method]}`;
   if (o.payment_method === 'cash' && o.cash_amount) pay += ` (paga con ${m(o.cash_amount)}, cambio ${m(o.change_due)})`;
   if (o.paid) pay += ' · ✅ ya pagado';
