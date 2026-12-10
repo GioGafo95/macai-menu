@@ -145,9 +145,17 @@ function promoWhen(p) {
 function renderPromos() {
   const box = $('#promos');
   if (!box) return;
-  const list = STAFF ? [] : menu.promos || [];
-  if (!list.length) { box.innerHTML = ''; return; }
+  const all = STAFF ? [] : menu.promos || [];
+  if (!all.length) { box.innerHTML = ''; return; }
+  const posters = all.filter((p) => p.layout === 'poster');
+  const list = all.filter((p) => p.layout !== 'poster');
   box.innerHTML = `
+    ${posters.map((p) => `
+      <div class="promo-poster" data-promo-id="${p.id}">
+        <img src="${esc(p.image)}" alt="${esc(p.title)}${p.description ? `. ${esc(p.description)}` : ''}" loading="eager">
+        ${p.counter ? `<div class="promo-counter" data-counter="${p.id}">${counterHtml(p.counter)}</div>` : ''}
+      </div>`).join('')}
+    ${list.length ? `
     <div class="promo-row${list.length === 1 ? ' single' : ''}">
       ${list.map((p) => {
         const prod = p.product_id ? productById(p.product_id) : null;
@@ -164,12 +172,46 @@ function renderPromos() {
               ${prod ? '<span class="promo-cta">Pedir →</span>' : ''}
             </span>
             ${when ? `<span class="promo-when">⏰ ${esc(when)}</span>` : ''}
+            ${p.counter ? `<span class="promo-counter mini" data-counter="${p.id}">${counterHtml(p.counter)}</span>` : ''}
           </div>
           <div class="promo-art">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : prod ? productThumbArt(prod) : '<span class="promo-emoji">🎉</span>'}</div>
         </${Tag}>`;
       }).join('')}
-    </div>`;
+    </div>` : ''}`;
   $$('[data-promo]', box).forEach((b) => b.addEventListener('click', () => openProduct(productById(Number(b.dataset.promo)))));
+  watchPromoCounters(all);
+}
+
+/** "Quedan 23 de 30 lates" con barra; cuando llega a 0, mensaje de agradecimiento. */
+function counterHtml(c) {
+  if (c.left <= 0) return `<div class="pc-top done">🎉 ¡Se acabaron los ${c.total} ${esc(c.label)}! Gracias por celebrar con nosotros 💙</div>`;
+  const pct = Math.round((c.left / c.total) * 100);
+  return `<div class="pc-top"><span class="pc-txt">${c.left <= Math.max(3, c.total * 0.15) ? '🔥 ¡Últimos! Quedan' : 'Quedan'}</span>
+      <b class="pc-num">${c.left}</b><span class="pc-txt">de ${c.total} ${esc(c.label)}</span></div>
+    <div class="pc-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${c.total}" aria-valuenow="${c.left}" aria-label="Quedan ${c.left} de ${c.total} ${esc(c.label)}"><i style="width:${pct}%"></i></div>`;
+}
+
+// El contador se actualiza solo (cada 30 s mientras la página está a la vista)
+let promoTimer = null;
+function watchPromoCounters(list) {
+  clearInterval(promoTimer);
+  if (!list.some((p) => p.counter)) return;
+  const last = new Map(list.filter((p) => p.counter).map((p) => [p.id, p.counter.left]));
+  promoTimer = setInterval(async () => {
+    if (document.hidden) return;
+    try {
+      const { promos } = await api(`${API}/promos`);
+      for (const p of promos) {
+        if (!p.counter || !last.has(p.id)) continue;
+        if (p.counter.left === last.get(p.id)) continue;
+        last.set(p.id, p.counter.left);
+        $$(`[data-counter="${p.id}"]`).forEach((el) => {
+          el.innerHTML = counterHtml(p.counter);
+          el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+        });
+      }
+    } catch { /* sin conexión: se intenta en la siguiente vuelta */ }
+  }, 30_000);
 }
 const productThumbArt = (p) => (p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : productArt(p, catName(p)));
 

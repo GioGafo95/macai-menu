@@ -578,3 +578,20 @@ button.promo:active { transform: scale(.985); }
 .snow i.f { background: none; box-shadow: none; width: auto; height: auto; font-size: calc(var(--s) + 6px); line-height: 1; color: #8fdcef; text-shadow: 0 0 2px #fff; }
 @keyframes snow-fall { from { transform: translate3d(0, -20px, 0); } to { transform: translate3d(var(--x), 105vh, 0); } }
 @media (prefers-reduced-motion: reduce) { .xmas-lights i { animation: none; } }
+/* ---------- Promo tipo póster con contador de regalos ---------- */
+.promo-poster { margin: 4px 16px 12px; border-radius: 22px; overflow: hidden; background: #0f4c8a; box-shadow: var(--shadow-lg, 0 10px 30px rgba(18,48,74,.18)); }
+.promo-poster img { display: block; width: 100%; height: auto; }
+@media (min-width: 700px) { .promo-poster { max-width: 520px; margin-left: auto; margin-right: auto; } }
+.promo-counter { display: block; padding: 12px 16px 14px; background: linear-gradient(180deg, #12304a, #0f2740); color: #fff; }
+.pc-top { display: flex; align-items: baseline; justify-content: center; gap: 7px; flex-wrap: wrap; font-weight: 800; }
+.pc-top.done { font-size: .95rem; text-align: center; line-height: 1.35; }
+.pc-txt { font-size: .98rem; }
+.pc-num { font-family: var(--font-display, inherit); font-size: 2.1rem; line-height: 1; color: #ff914d; }
+.pc-bar { margin-top: 9px; height: 10px; border-radius: 999px; background: rgba(255,255,255,.16); overflow: hidden; }
+.pc-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #ff914d, #ffc93c); transition: width .6s ease; }
+.promo-counter.bump .pc-num { animation: pc-bump .7s ease; }
+@keyframes pc-bump { 0% { transform: scale(1); } 35% { transform: scale(1.35); } 100% { transform: scale(1); } }
+.promo-counter.mini { padding: 6px 0 0; background: none; }
+.promo-counter.mini .pc-top { justify-content: flex-start; }
+.promo-counter.mini .pc-num { font-size: 1.3rem; color: inherit; }
+.promo-counter.mini .pc-bar { height: 6px; margin-top: 5px; }

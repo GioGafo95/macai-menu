@@ -105,6 +105,15 @@ r.post('/delivery-quote', rateLimit({ windowMs: 10 * 60_000, max: 60, message: '
   res.json(await quoteDelivery(req.body, s));
 });
 
+// Promos vigentes (la página las vuelve a pedir cada poco para que el contador de regalos se vea en vivo)
+r.get('/promos', async (req, res) => {
+  const [s, rawCat] = await Promise.all([getSettings(), getCatalog()]);
+  const cat = await catalogWithStock(rawCat, s);
+  const visible = new Set(cat.products.filter((p) => p.active).map((p) => p.id));
+  res.set('Cache-Control', 'no-store');
+  res.json({ promos: livePromos(rawCat, visible) });
+});
+
 // Buscador de direcciones (Google Places). La clave se queda en el servidor.
 const placesLimit = rateLimit({ windowMs: 10 * 60_000, max: 120, message: 'Demasiadas búsquedas. Espera un momento o toca el mapa.' });
 r.post('/places/autocomplete', placesLimit, async (req, res) => {

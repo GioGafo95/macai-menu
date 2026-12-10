@@ -334,6 +334,7 @@ export function present(o) {
     delivery_fee: o.delivery_fee,
     total: o.total,
     items: o.items,
+    edited_at: o.edits?.length ? o.edits[o.edits.length - 1].at : null,
   };
 }
 
@@ -397,6 +398,82 @@ export async function updateOrder(id, { status, paid, created_at }) {
     order.status = status;
   }
   if (paid !== undefined) order.paid = !!paid;
+  order.updated_at = nowIso();
+  await store.putOrder(order);
+  return present(order);
+}
+
+/**
+ * Corregir los datos de un pedido desde el panel de admin (cliente, entrega, pago, envío, notas, fecha).
+ * Los productos no se tocan. El total se recalcula: subtotal + envío (solo a domicilio).
+ * Si cambia de/para "comer aquí", se reajustan los desechables del inventario.
+ */
+export async function editOrder(id, input = {}) {
+  const order = await store.getOrder(id);
+  if (!order) throw new HttpError(404, 'Pedido no encontrado');
+  const before = { ...order, customer: { ...order.customer } };
+  const has = (k) => input[k] !== undefined;
+
+  if (has('customer_name')) {
+    const name = str(input.customer_name, 80);
+    if (name.length < 2) throw new HttpError(400, 'Escribe el nombre del cliente');
+    order.customer = { ...order.customer, name };
+  }
+  if (has('customer_phone')) order.customer = { ...order.customer, phone: str(input.customer_phone, 30).replace(/[^\d+]/g, '') };
+  if (has('fulfillment')) {
+    if (!FULFILLMENTS.includes(input.fulfillment)) throw new HttpError(400, 'Forma de entrega inválida');
+    order.fulfillment = input.fulfillment;
+  }
+  if (order.fulfillment === 'delivery') {
+    if (has('address')) order.address = str(input.address, 300) || null;
+    if (has('address_ref')) order.address_ref = str(input.address_ref, 200) || null;
+    if (!order.address || order.address.length < 5) throw new HttpError(400, 'Escribe la dirección de entrega');
+    if (has('delivery_fee')) {
+      const fee = Number(input.delivery_fee);
+      if (!Number.isFinite(fee) || fee < 0 || fee > 10_000) throw new HttpError(400, 'Costo de envío inválido');
+      order.delivery_fee = round2(fee);
+    }
+  } else {
+    order.delivery_fee = 0;
+  }
+  if (order.fulfillment === 'dine_in') {
+    if (has('table')) order.table = str(input.table, 20) || null;
+  } else if (has('fulfillment')) {
+    delete order.table;
+  }
+  order.total = round2(order.subtotal + (order.fulfillment === 'delivery' ? order.delivery_fee || 0 : 0));
+
+  if (has('payment_method')) {
+    if (!PAYMENT_METHODS.includes(input.payment_method)) throw new HttpError(400, 'Método de pago inválido');
+    order.payment_method = input.payment_method;
+  }
+  if (order.payment_method !== 'cash') order.cash_amount = null;
+  else if (has('cash_amount')) {
+    if (input.cash_amount === null || input.cash_amount === '') order.cash_amount = null;
+    else {
+      const cash = Number(input.cash_amount);
+      if (!Number.isFinite(cash) || cash < order.total) throw new HttpError(400, `"Paga con" debe ser de al menos $${order.total}`);
+      order.cash_amount = round2(cash);
+    }
+  }
+  if (order.cash_amount != null && order.cash_amount < order.total) order.cash_amount = null; // el total subió: ya no aplica
+  if (has('notes')) order.notes = str(input.notes, 500) || null;
+  if (has('paid')) order.paid = !!input.paid;
+  if (has('created_at')) order.created_at = parseOrderDate(input.created_at) || order.created_at;
+
+  // Desechables: solo se descuentan si no es para comer aquí
+  const wasDine = before.fulfillment === 'dine_in', isDine = order.fulfillment === 'dine_in';
+  if (wasDine !== isDine && order.stock_applied === true && order.status !== 'cancelado') {
+    await syncStock(before, +1);
+    await syncStock(order, -1);
+  }
+
+  const changed = ['fulfillment', 'address', 'address_ref', 'table', 'delivery_fee', 'total', 'payment_method', 'cash_amount', 'notes', 'paid', 'created_at']
+    .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(order[k] ?? null));
+  if (before.customer.name !== order.customer.name) changed.push('customer_name');
+  if (before.customer.phone !== order.customer.phone) changed.push('customer_phone');
+  if (!changed.length) return present(order);
+  order.edits = [...(order.edits || []), { at: nowIso(), fields: changed }].slice(-20);
   order.updated_at = nowIso();
   await store.putOrder(order);
   return present(order);

@@ -321,3 +321,8 @@ select.recipe-unit { padding: 10px 6px; }
 .promo-dot img { width: 100%; height: 100%; object-fit: cover; }
 .promo-dot.t-naranja { background: #ffe2cc; } .promo-dot.t-turquesa { background: #d3f3fa; } .promo-dot.t-morado { background: #ecdcf0; }
 .promo-dot.t-verde { background: #dcf2e2; } .promo-dot.t-rosa { background: #fde0e7; }
+
+/* Contador de regalos en Promos */
+.promo-count-ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.pcc-num { font-size: .9rem; }
+.pcc-num b { font-size: 1.25rem; color: var(--orange-strong, #f57a2f); }

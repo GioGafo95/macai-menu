@@ -87,7 +87,7 @@ export function parseDate(v, endOfDay = false) {
 
 export function isSafeImageUrl(u) {
   if (!u) return true;
-  return /^\/uploads\/[\w.-]+$/.test(u) || /^https:\/\/[^\s"'<>]+$/.test(u);
+  return /^\/(uploads|promos)\/[\w.-]+$/.test(u) || /^https:\/\/[^\s"'<>]+$/.test(u);
 }
 
 /** true cuando corre dentro de AWS Lambda. */

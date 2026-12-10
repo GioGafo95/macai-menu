@@ -5,10 +5,10 @@ import {
   EDITABLE_KEYS, PRIVATE_KEYS, randomKey,
 } from '../data.js';
 import { requireAdmin, verifyPassword, setSessionCookie, clearSessionCookie, changePassword, setWaiterPassword } from '../auth.js';
-import { listOrders, updateOrder, getOrder, salesSummary, formatDriverText, STATUSES, ACTIVE_STATUSES } from '../orders.js';
+import { listOrders, updateOrder, editOrder, getOrder, salesSummary, formatDriverText, STATUSES, ACTIVE_STATUSES } from '../orders.js';
 import { notifyOrderUpdated, sendTest } from '../notify.js';
 import { publicKey, subscribe, unsubscribe, subscriptionCount } from '../push.js';
-import { PROMO_THEMES, isPromoLive } from '../promos.js';
+import { PROMO_THEMES, isPromoLive, promoCounter } from '../promos.js';
 import { todayLocal } from '../purchases.js';
 import { parseTiers } from '../distance.js';
 import inventoryRoutes from './inventory.js';
@@ -185,12 +185,40 @@ function applyPromoFields(cat, p, b) {
   if (p.starts && p.ends && p.ends < p.starts) throw new HttpError(400, 'La fecha de fin es antes que la de inicio');
   if (has('active')) p.active = bool(b.active);
   if (has('sort')) p.sort = int(b.sort);
+  if (has('layout')) p.layout = b.layout === 'poster' ? 'poster' : 'card';
+  if (has('counter_total')) {
+    const n = b.counter_total === '' || b.counter_total === null ? 0 : int(b.counter_total);
+    if (!(n >= 0 && n <= 100_000)) throw new HttpError(400, 'La cantidad del contador no es válida');
+    p.counter_total = n;
+    p.counter_given = Math.min(p.counter_given || 0, n);
+  }
+  if (has('counter_label')) p.counter_label = str(b.counter_label, 30);
+  if (has('counter_given')) {
+    const g = int(b.counter_given);
+    if (!(g >= 0)) throw new HttpError(400, 'Entregados no es válido');
+    p.counter_given = Math.min(g, p.counter_total || 0);
+  }
 }
+
+// Contador de regalos: delta -1 = se entregó uno (quedan menos), +1 = corregir
+r.post('/promos/:id/counter', async (req, res) => {
+  const delta = int(req.body?.given_delta);
+  if (![1, -1].includes(delta)) throw new HttpError(400, 'given_delta debe ser 1 o -1');
+  const p = await mutateCatalog((cat) => {
+    const row = must(find(cat.promos || [], idOf(req)), 'Promoción');
+    if (!row.counter_total) throw new HttpError(400, 'Esta promo no tiene contador');
+    const given = (row.counter_given || 0) + delta;
+    if (given > row.counter_total) throw new HttpError(400, 'Ya se entregaron todos');
+    row.counter_given = Math.max(0, given);
+    return row;
+  });
+  res.json({ ...p, counter: promoCounter(p) });
+});
 
 r.get('/promos', async (req, res) => {
   const cat = await getCatalog();
   const today = todayLocal();
-  res.json((cat.promos || []).sort(bySort).map((p) => ({ ...p, live: isPromoLive(p, today) })));
+  res.json((cat.promos || []).sort(bySort).map((p) => ({ ...p, live: isPromoLive(p, today), counter: promoCounter(p) })));
 });
 
 r.post('/promos', async (req, res) => {
@@ -403,6 +431,13 @@ r.get('/orders/:id', async (req, res) => res.json(withDriver(must(await getOrder
 r.patch('/orders/:id', async (req, res) => {
   const b = req.body || {};
   const order = await updateOrder(idOf(req), { status: b.status, paid: b.paid === undefined ? undefined : bool(b.paid), created_at: b.created_at });
+  await settle(notifyOrderUpdated(order), 'webhook');
+  res.json(withDriver(order, await getSettings()));
+});
+
+// Editar los datos del pedido (cliente, entrega, pago, envío, notas, fecha)
+r.put('/orders/:id', async (req, res) => {
+  const order = await editOrder(idOf(req), req.body || {});
   await settle(notifyOrderUpdated(order), 'webhook');
   res.json(withDriver(order, await getSettings()));
 });

@@ -29,6 +29,19 @@ export function livePromos(cat, visibleProductIds) {
     .map((p) => ({
       id: p.id, title: p.title, description: p.description, price: p.price, old_price: p.old_price,
       badge: p.badge, theme: p.theme, image: p.image, ends: p.ends || '', days: p.days || [],
+      layout: p.layout === 'poster' && p.image ? 'poster' : 'card',
+      counter: promoCounter(p),
       product_id: p.product_id && visibleProductIds.has(p.product_id) ? p.product_id : null,
     }));
+}
+
+/**
+ * Contador de regalos ("Quedan 23 de 30 lates"): counter_total = cuántos hay, counter_given = cuántos se han entregado
+ * (se descuentan desde el panel → Menú → Promos). null si la promo no lleva contador.
+ */
+export function promoCounter(p) {
+  const total = Number(p.counter_total) || 0;
+  if (total <= 0) return null;
+  const given = Math.min(Math.max(Number(p.counter_given) || 0, 0), total);
+  return { total, left: total - given, label: p.counter_label || 'disponibles' };
 }

@@ -361,7 +361,7 @@ function orderCard(o, flash) {
           ${i.note ? `<div class="note">📝 ${esc(i.note)}</div>` : ''}`).join('')}
       </div>
       ${o.notes ? `<div class="row"><span>💬</span><div style="color:#b35c00;font-weight:600">${esc(o.notes)}</div></div>` : ''}
-      <div class="row muted small"><span></span><div>Subtotal ${money(o.subtotal)}${o.fulfillment === 'delivery' ? ` · Envío ${money(o.delivery_fee)}` : ''}</div></div>
+      <div class="row muted small"><span></span><div>Subtotal ${money(o.subtotal)}${o.fulfillment === 'delivery' ? ` · Envío ${money(o.delivery_fee)}` : ''}${o.edited_at ? ' · ✏️ editado' : ''}</div></div>
       <div class="order-total"><span>Total</span><span>${money(o.total)}</span></div>
       <div class="row" style="align-items:center;margin-top:6px">
         <span>${PAY_ICON[o.payment_method] || '💰'}</span>
@@ -377,6 +377,7 @@ function orderCard(o, flash) {
       <a class="btn btn-light btn-sm" href="https://wa.me/?text=${encodeURIComponent(o.driver_text)}" target="_blank" rel="noopener">📤 Enviar por WhatsApp</a>
     </div>` : ''}
     <div class="order-foot">
+      <button class="btn btn-ghost btn-sm" data-action="edit" title="Corregir cliente, entrega, pago, envío o notas">✏️ Editar</button>
       ${next ? `<button class="btn btn-sm" data-action="next" data-status="${next}">${NEXT_LABEL[next]}</button>` : ''}
       <select data-action="status" aria-label="Cambiar estado">
         ${Object.entries(STATUS).filter(([k]) => o.fulfillment === 'delivery' || k !== 'en_camino')
@@ -410,6 +411,72 @@ async function editOrderDate(id) {
   });
 }
 
+/** Tarifa según "km máximos = costo" (Envío → Tarifas) para sugerir el envío al editar. */
+function tierFee(km) {
+  const tiers = String(settings?.delivery_tiers || '').split(/\r?\n/)
+    .map((l) => l.match(/^\s*(\d+(?:[.,]\d+)?)\s*(?:km)?\s*[=:→-]+\s*\$?\s*(\d+(?:[.,]\d+)?)\s*$/i)).filter(Boolean)
+    .map((m) => ({ km: Number(m[1].replace(',', '.')), fee: Number(m[2].replace(',', '.')) })).sort((a, b) => a.km - b.km);
+  return tiers.find((t) => km <= t.km)?.fee ?? null;
+}
+
+/** Corregir todo lo del pedido: cliente, entrega, pago, envío, notas y fecha (los productos no cambian). */
+async function editOrderAll(id) {
+  const [o] = await Promise.all([A(`/orders/${id}`), loadSettings().catch(() => {})]);
+  const km = o.location?.distance_km;
+  const sug = km != null ? tierFee(km) : null;
+  const fields = [
+    { name: 'customer_name', label: 'Nombre del cliente' },
+    { name: 'customer_phone', label: 'Teléfono', type: 'tel' },
+    { name: 'fulfillment', label: 'Entrega', type: 'select', options: [
+      { value: 'delivery', label: '🛵 A domicilio' }, { value: 'pickup', label: '🏪 Para llevar / recoge' }, { value: 'dine_in', label: '🍽️ Comer aquí' }] },
+    { name: 'address', label: 'Dirección', type: 'textarea', rows: 2, only: 'delivery' },
+    { name: 'address_ref', label: 'Referencias', only: 'delivery' },
+    { name: 'delivery_fee', label: 'Costo de envío', type: 'number', only: 'delivery',
+      hint: km != null ? `El cliente marcó a ${km} km${sug != null ? ` → con tus tarifas: ${money(sug)}` : ''}.` : '' },
+    { name: 'table', label: 'Mesa', only: 'dine_in' },
+    { name: 'payment_method', label: 'Método de pago', type: 'select', options: Object.entries(PAY_LABEL).map(([value, l]) => ({ value, label: `${PAY_ICON[value]} ${l}` })) },
+    { name: 'cash_amount', label: 'Paga con (efectivo, opcional)', type: 'number', onlyPay: 'cash', hint: 'Para calcular el cambio. Vacío = paga exacto.' },
+    { name: 'paid', label: 'Ya está pagado', type: 'checkbox' },
+    { name: 'notes', label: 'Notas del pedido', type: 'textarea', rows: 2 },
+    { name: 'created_at', label: 'Fecha y hora del pedido', type: 'datetime-local' },
+  ];
+  openForm({
+    title: `Editar pedido #${id}`,
+    fields,
+    values: {
+      customer_name: o.customer.name, customer_phone: o.customer.phone, fulfillment: o.fulfillment,
+      address: o.address || '', address_ref: o.address_ref || '', delivery_fee: o.delivery_fee ?? 0, table: o.table || '',
+      payment_method: o.payment_method, cash_amount: o.cash_amount ?? '', paid: o.paid, notes: o.notes || '',
+      created_at: toLocalInput(o.created_at),
+    },
+    submitLabel: 'Guardar cambios',
+    onSubmit: async (v) => {
+      const body = { ...v, created_at: v.created_at ? new Date(v.created_at).toISOString() : undefined };
+      if (body.fulfillment !== 'delivery') { delete body.address; delete body.address_ref; delete body.delivery_fee; }
+      if (body.fulfillment !== 'dine_in') delete body.table;
+      if (body.payment_method !== 'cash') delete body.cash_amount;
+      const saved = await A(`/orders/${id}`, { method: 'PUT', body });
+      const card = $(`.order[data-id="${id}"]`);
+      if (card) card.outerHTML = orderCard(saved);
+      toast(`Pedido #${id} actualizado · total ${money(saved.total)}`);
+      refreshStats();
+    },
+  });
+  // Mostrar solo lo que aplica según la entrega y el pago
+  const form = $$('.sheet form').pop();
+  if (!form?.elements.fulfillment) return;
+  const fieldOf = (name) => form.elements[name]?.closest('.field');
+  const sync = () => {
+    const ful = form.elements.fulfillment.value, pay = form.elements.payment_method.value;
+    for (const f of fields) {
+      const hide = (f.only && f.only !== ful) || (f.onlyPay && f.onlyPay !== pay);
+      fieldOf(f.name)?.classList.toggle('hidden', !!hide);
+    }
+  };
+  form.addEventListener('change', sync);
+  sync();
+}
+
 async function patchOrder(id, body) {
   const o = await A(`/orders/${id}`, { method: 'PATCH', body });
   const card = $(`.order[data-id="${id}"]`);
@@ -434,6 +501,7 @@ view.addEventListener('click', async (e) => {
   const id = btn.closest('.order')?.dataset.id;
   if (!id) return;
   if (btn.dataset.action === 'date') return editOrderDate(id);
+  if (btn.dataset.action === 'edit') return editOrderAll(id).catch((ex) => toast(ex.message));
   btn.disabled = true;
   try {
     if (btn.dataset.action === 'next') {
@@ -790,6 +858,13 @@ async function renderPromos() {
     { name: 'badge', label: 'Etiqueta', placeholder: 'Promo, Solo hoy, 2x1, Nuevo…' },
     { name: 'theme', label: 'Color de la tarjeta', type: 'select', options: PROMO_THEMES.map(([value, label]) => ({ value, label })) },
     { name: 'image', label: 'Foto (opcional)', type: 'image' },
+    { name: 'layout', label: 'Cómo se muestra', type: 'select', options: [
+      { value: 'card', label: 'Tarjeta de color (texto + foto chica)' },
+      { value: 'poster', label: 'Póster: la imagen completa a todo lo ancho' }],
+      hint: 'Póster es para un diseño ya hecho (ej. el flyer de Instagram). Necesita foto.' },
+    { name: 'counter_total', label: 'Contador de regalos: ¿cuántos hay? (opcional)', type: 'number', step: '1',
+      hint: 'Ej. 30 → en la página sale "Quedan 30 de 30 lates" y baja cada vez que presionas "Entregué 1". Vacío o 0 = sin contador.' },
+    { name: 'counter_label', label: '¿Qué se regala?', placeholder: 'lates' },
     { name: 'product_id', label: 'Al tocarla abre el producto…', type: 'select',
       options: [{ value: '', label: '— Ninguno (solo informativa) —' }, ...products.map((p) => ({ value: p.id, label: `${p.name} · ${money(p.price)}${p.active ? '' : ' (oculto)'}` }))],
       hint: 'Para que el cliente la pueda pedir: crea el combo como producto en Menú → Productos (ej. "Promo 2 mini bowls", $150, con sus opciones) y elígelo aquí.' },
@@ -802,8 +877,8 @@ async function renderPromos() {
   const editPromo = (p) => openForm({
     title: p ? 'Editar promo' : 'Nueva promo',
     fields,
-    values: p ? { ...p, product_id: p.product_id ?? '', price: p.price ?? '', old_price: p.old_price ?? '' }
-      : { badge: 'Promo', theme: 'naranja', active: true, days: [], sort: promos.length + 1 },
+    values: p ? { ...p, product_id: p.product_id ?? '', price: p.price ?? '', old_price: p.old_price ?? '', layout: p.layout || 'card', counter_total: p.counter_total || '', counter_label: p.counter_label || '' }
+      : { badge: 'Promo', theme: 'naranja', active: true, days: [], sort: promos.length + 1, layout: 'card' },
     onSubmit: async (v) => {
       await A(p ? `/promos/${p.id}` : '/promos', { method: p ? 'PUT' : 'POST', body: v });
       toast(p ? '✓ Promo actualizada' : '✓ Promo creada');
@@ -824,7 +899,13 @@ async function renderPromos() {
           <div class="grow">
             <div class="name">${esc(p.title)} ${p.price != null ? `<span class="muted">· ${money(p.price)}</span>` : ''}
               ${p.live ? '<span class="inv-chip s-ok">Visible hoy</span>' : `<span class="inv-chip">${p.active ? 'Hoy no se muestra' : 'Pausada'}</span>`}</div>
-            <div class="sub">${esc(promoWhen(p))}${p.product_id ? ` · abre ${esc(prodName(p.product_id) || 'producto eliminado')}` : ' · informativa'}</div>
+            <div class="sub">${esc(promoWhen(p))}${p.product_id ? ` · abre ${esc(prodName(p.product_id) || 'producto eliminado')}` : ' · informativa'}${p.layout === 'poster' ? ' · póster' : ''}</div>
+            ${p.counter ? `
+            <div class="promo-count-ctl">
+              <span class="pcc-num"><b>${p.counter.left}</b> de ${p.counter.total} ${esc(p.counter.label)} quedan</span>
+              <button class="btn btn-sm" data-give="${p.id}" ${p.counter.left <= 0 ? 'disabled' : ''}>☕ Entregué 1</button>
+              <button class="btn btn-ghost btn-sm" data-ungive="${p.id}" title="Deshacer (regresar 1)" ${p.counter.left >= p.counter.total ? 'disabled' : ''}>↩︎</button>
+            </div>` : ''}
           </div>
           <div class="row-actions">
             <label class="switch" title="Activa"><input type="checkbox" data-toggle-promo="${p.id}" ${p.active ? 'checked' : ''}><span class="slider"></span></label>
@@ -836,6 +917,16 @@ async function renderPromos() {
 
   $('[data-new-promo]', view).addEventListener('click', () => editPromo(null));
   $$('[data-edit-promo]', view).forEach((b) => b.addEventListener('click', () => editPromo(promos.find((p) => p.id === Number(b.dataset.editPromo)))));
+  const counterBtn = (sel, delta) => $$(sel, view).forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const r = await A(`/promos/${b.dataset.give || b.dataset.ungive}/counter`, { method: 'POST', body: { given_delta: delta } });
+      toast(r.counter.left > 0 ? `Quedan ${r.counter.left} de ${r.counter.total} ${r.counter.label}` : `🎉 Se entregaron los ${r.counter.total} ${r.counter.label}`);
+      renderPromos();
+    } catch (e) { toast(e.message); b.disabled = false; }
+  }));
+  counterBtn('[data-give]', 1);
+  counterBtn('[data-ungive]', -1);
   $$('[data-toggle-promo]', view).forEach((input) => input.addEventListener('change', async () => {
     try {
       await A(`/promos/${input.dataset.togglePromo}`, { method: 'PUT', body: { active: input.checked } });
