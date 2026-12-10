@@ -1,6 +1,7 @@
 import { $, $$, esc, money, setCurrency, api, toast, store, emojiFor, toppingsText } from './common.js';
 import { createMap, searchAddress, reverseAddress, currentPosition, newPlacesSession, placesSuggest, placeLocation } from './map.js';
 import { productArt, palette } from './art.js';
+import { activeSeason, applySeason, seasonHero, decorateHero } from './season.js';
 
 // Modo mesero (/mesero/): la misma página, pero el personal captura el pedido del cliente.
 const STAFF = document.body.dataset.mode === 'mesero';
@@ -13,6 +14,7 @@ const WAITER_KEY = 'macai_mesero_nombre';
 let staffAdmin = false;   // modo mesero abierto con la contraseña del admin: puede capturar pedidos pasados
 let menu = null;          // respuesta de /api/public/menu (o /api/mesero/menu)
 let S = {};               // ajustes públicos
+let SEASON = '';          // tema de temporada activo ('navidad' o '')
 let cart = store.get(CART_KEY, []);
 const BLANK = { customer_name: '', customer_phone: '', address: '', address_ref: '', zone_id: '', location: null, fulfillment: '', payment_method: '', cash_amount: '', notes: '', table: '', paid: false, order_date: '' };
 const checkout = Object.assign(
@@ -41,6 +43,8 @@ async function init() {
     renderCartBar();
     return;
   }
+  SEASON = activeSeason(S);
+  applySeason(SEASON);
   document.title = `${S.business_name} · Haz tu pedido`;
   $('#biz-name').textContent = S.business_name;
   const open = S.store_open === '1';
@@ -98,12 +102,13 @@ function renderHero() {
   const star = menu.products.find((x) => x.featured) || menu.products.find((x) => (x.groups || []).length);
   const flavorGroup = (star?.groups || []).map((id) => menu.groups[id]).find((g) => g && g.min_select > 0);
   const flavors = flavorGroup?.options || [];
+  const sh = seasonHero(SEASON);
   box.innerHTML = `
     <div class="hero3">
       <div class="hero3-in">
-        <p class="hello">¡Hola! 👋</p>
-        <h2>¿Qué se te antoja <span class="hl">hoy</span>?</h2>
-        <p class="hero3-sub">🌱 ${esc(S.tagline || 'Hecho al momento')}</p>
+        <p class="hello">${sh ? sh.hello : '¡Hola! 👋'}</p>
+        <h2>${sh ? sh.title : '¿Qué se te antoja <span class="hl">hoy</span>?'}</h2>
+        <p class="hero3-sub">${sh ? sh.icon : '🌱'} ${esc(S.tagline || 'Hecho al momento')}</p>
         ${flavors.length && star ? `
         <div class="flavors">
           <span class="flavors-label">Nuestros sabores</span>
@@ -115,6 +120,7 @@ function renderHero() {
       </div>
       <svg class="hero3-wave" viewBox="0 0 400 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22C60 4 120 4 200 20s140 18 200 0v20H0z"/></svg>
     </div>`;
+  decorateHero(SEASON, box);
   $$('[data-flavor]', box).forEach((b) => b.addEventListener('click', () => {
     const o = flavors.find((x) => x.id === Number(b.dataset.opt));
     if (o) openFlavor(o, star);

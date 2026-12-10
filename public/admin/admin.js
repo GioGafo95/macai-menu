@@ -1077,6 +1077,11 @@ async function renderSettings() {
         { name: 'social_instagram', label: 'Instagram', placeholder: '@macaibowls o el enlace' },
         { name: 'social_facebook', label: 'Facebook', placeholder: 'Nombre de la página o el enlace' },
         { name: 'social_tiktok', label: 'TikTok', placeholder: '@macaibowls o el enlace' },
+        { name: 'season_theme', label: '🎄 Tema de temporada', type: 'select', options: [
+          { value: 'auto', label: 'Automático (Navidad del 1 dic al 6 ene)' },
+          { value: 'navidad', label: 'Navidad siempre' },
+          { value: 'off', label: 'Apagado' },
+        ], hint: 'Nieve, luces, gorro de Santa en el logo y saludo navideño en la página de pedidos.' },
       ],
     },
     {
