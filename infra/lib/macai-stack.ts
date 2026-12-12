@@ -130,14 +130,14 @@ export class MacaiStack extends Stack {
 
     /* ------------------------------ CloudFront ------------------------------ */
 
-    // "/admin/" → "/admin/index.html", "/admin" → redirección a "/admin/" (igual con /mesero)
+    // "/admin/" → "/admin/index.html", "/admin" → redirección a "/admin/" (igual con /mesero y /sorteo)
     const pagesFn = new cloudfront.Function(this, 'PagesRewrite', {
       runtime: cloudfront.FunctionRuntime.JS_2_0,
       comment: 'Rutas de carpeta a index.html',
       code: cloudfront.FunctionCode.fromInline(`
 function handler(event) {
   var r = event.request;
-  if (r.uri === '/admin' || r.uri === '/mesero') {
+  if (r.uri === '/admin' || r.uri === '/mesero' || r.uri === '/sorteo') {
     return { statusCode: 301, statusDescription: 'Moved', headers: { location: { value: r.uri + '/' } } };
   }
   if (r.uri.endsWith('/')) r.uri += 'index.html';

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff8f1">
+  <title>Sorteo · Macaí Bowls</title>
+  <meta name="description" content="Sorteo de Macaí Bowls: la ruleta en vivo y los ganadores.">
+  <link rel="icon" type="image/png" href="/icon.png">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/sorteo/sorteo.css">
+</head>
+<body class="giveaway">
+  <div class="gw-blobs" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <header class="gw-head">
+    <a href="/" class="gw-back" aria-label="Ir al menú">‹ Menú</a>
+    <img src="/logo.png" alt="Macaí Bowls" class="gw-logo" width="1492" height="596">
+    <button class="gw-icon-btn" id="sound" aria-label="Sonido" title="Sonido">🔊</button>
+  </header>
+
+  <main class="gw-main">
+    <section class="gw-intro">
+      <span class="gw-live" id="live">🎁 Sorteo</span>
+      <h1 id="title">Sorteo Macaí</h1>
+      <p id="subtitle" class="gw-sub"></p>
+    </section>
+
+    <section class="gw-stage">
+      <div class="gw-wheel-col">
+        <div class="gw-wheel" id="wheel-box">
+          <div class="gw-lights" id="lights" aria-hidden="true"></div>
+          <canvas id="wheel" aria-label="Ruleta con los nombres de los participantes" role="img"></canvas>
+          <svg class="gw-pointer" viewBox="0 0 60 74" aria-hidden="true">
+            <path d="M30 72 C22 56 6 40 6 25 a24 24 0 0 1 48 0 c0 15-16 31-24 47z" fill="#fe914e" stroke="#fff" stroke-width="4"/>
+            <circle cx="30" cy="25" r="9" fill="#fff"/><circle cx="30" cy="25" r="5" fill="#6b2d5c"/>
+          </svg>
+          <div class="gw-hub"><img src="/icon.png" alt=""></div>
+        </div>
+        <div class="gw-ticker" id="ticker" aria-live="polite">&nbsp;</div>
+        <div class="gw-next" id="next"></div>
+        <div class="gw-admin hidden" id="admin-bar">
+          <button class="btn btn-lg" id="spin">🎡 Girar la ruleta</button>
+          <div class="gw-admin-row">
+            <button class="btn btn-light btn-sm" id="edit">⚙️ Participantes y premios</button>
+            <button class="btn btn-light btn-sm" id="undo">↩️ Deshacer último</button>
+            <button class="btn btn-light btn-sm" id="present" title="Pantalla completa para el en vivo">📺 Pantalla completa</button>
+            <button class="btn btn-ghost btn-sm" id="logout">Salir</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="gw-prizes">
+        <div class="gw-card">
+          <div class="gw-card-head"><h2>🏆 Ganadores</h2><span class="gw-count" id="count"></span></div>
+          <ol class="gw-list" id="prizes"></ol>
+        </div>
+        <p class="gw-fine" id="pool-info"></p>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="gw-foot">
+    <span>Hecho con 💜 en Macaí Bowls · Los ganadores se eligen al azar.</span>
+    <button class="gw-lock" id="lock" aria-label="Acceso de administrador" title="Admin">🔒</button>
+  </footer>
+
+  <canvas class="gw-confetti" id="confetti" aria-hidden="true"></canvas>
+  <div id="sheet-root"></div>
+
+  <script src="/sorteo/sorteo.js" type="module"></script>
+</body>
+</html>

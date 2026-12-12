@@ -649,3 +649,15 @@ button.promo:active { transform: scale(.985); }
 @keyframes install-in { from { opacity: 0; transform: translate(-50%, 12px); } }
 @media (prefers-reduced-motion: reduce) { .install-banner { animation: none; } }
 button.topbar-link { border: 0; cursor: pointer; font-family: inherit; }
+
+/* Aviso del sorteo en el menú (lleva a /sorteo/) */
+.giveaway-banner { display: flex; align-items: center; gap: 12px; max-width: 928px; margin: 10px auto 0; padding: 12px 16px; border-radius: 18px;
+  text-decoration: none; color: #fff; background: linear-gradient(115deg, var(--orange) 0%, #6b2d5c 60%, var(--cyan) 130%);
+  box-shadow: 0 10px 24px -12px rgba(107, 45, 92, .6); width: calc(100% - 32px); }
+.giveaway-banner .gb-ico { font-size: 1.8rem; animation: gb-spin 6s linear infinite; }
+.giveaway-banner .gb-txt { flex: 1; min-width: 0; }
+.giveaway-banner b { display: block; font-family: var(--font-display); font-size: 1.05rem; }
+.giveaway-banner small { display: block; opacity: .92; font-weight: 700; }
+.giveaway-banner .gb-go { font-size: 1.8rem; line-height: 1; }
+@keyframes gb-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .giveaway-banner .gb-ico { animation: none; } }

@@ -16,6 +16,7 @@ import { loyaltyOn, loyaltyMap, redeemReward, phoneKey } from '../loyalty.js';
 import { todayLocal } from '../purchases.js';
 import { parseTiers } from '../distance.js';
 import inventoryRoutes from './inventory.js';
+import { getGiveaway, publicGiveaway, updateGiveaway, spin, undoLast, resetDraws } from '../giveaway.js';
 import { HttpError, reqStr, str, int, num, bool, parseDate, rateLimit, isSafeImageUrl, settle, baseUrlOf } from '../util.js';
 
 const r = Router();
@@ -69,6 +70,15 @@ r.put('/users/:id', async (req, res) => res.json(await saveUser(req.body || {}, 
 r.delete('/users/:id', async (req, res) => { await deleteUser(idOf(req)); res.json({ ok: true }); });
 
 r.use('/inventory', inventoryRoutes);
+
+/* ------------------------------ Sorteo ------------------------------ */
+
+r.use('/sorteo', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+r.get('/sorteo', async (req, res) => res.json(publicGiveaway(await getGiveaway())));
+r.put('/sorteo', async (req, res) => res.json(await updateGiveaway(req.body || {})));
+r.post('/sorteo/spin', async (req, res) => res.json(await spin()));
+r.post('/sorteo/undo', async (req, res) => res.json(await undoLast()));
+r.post('/sorteo/reset', async (req, res) => res.json(await resetDraws()));
 
 /* ----------------------------- Categorías ----------------------------- */
 

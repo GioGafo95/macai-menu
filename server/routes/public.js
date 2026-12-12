@@ -14,6 +14,7 @@ import { store } from '../data.js';
 import multer from 'multer';
 import { placesEnabled, autocomplete as placesAutocomplete, details as placeDetails } from '../places.js';
 import { notifyNewOrder } from '../notify.js';
+import { getGiveaway, publicGiveaway } from '../giveaway.js';
 import { HttpError, rateLimit, settle, baseUrlOf } from '../util.js';
 
 const r = Router();
@@ -23,6 +24,12 @@ export { baseUrlOf };
 r.get('/menu', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(await menuPayload());
+});
+
+/** Sorteo: ruleta, premios y ganadores (página /sorteo/). */
+r.get('/sorteo', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(publicGiveaway(await getGiveaway()));
 });
 
 /** Menú visible (productos activos, opciones y zonas). Lo usan la página de pedidos y el modo mesero. */
@@ -69,7 +76,9 @@ export async function menuPayload() {
   }
 
   const promos = livePromos(rawCat, new Set(products.map((p) => p.id)));
-  return { settings, categories, products, groups, zones: activeZones(cat), popular: await popular(products, groups), promos };
+  const g = await getGiveaway();
+  const giveaway = g.active ? { title: g.title, winners: g.draws.length, prizes: g.prizes.length } : null;
+  return { settings, categories, products, groups, zones: activeZones(cat), popular: await popular(products, groups), promos, giveaway };
 }
 
 /**

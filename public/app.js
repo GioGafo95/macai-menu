@@ -67,6 +67,17 @@ async function init() {
   $('#ways').innerHTML = ways.length ? `<div class="ways-inner">${ways.map(([i, t, s]) =>
     `<span class="way"><span aria-hidden="true">${i}</span> <b>${esc(t)}</b>${s ? ` <span class="muted">${esc(s)}</span>` : ''}</span>`).join('<span class="way-dot" aria-hidden="true">·</span>')}</div>` : '';
 
+  // Sorteo activo: aviso que lleva a la ruleta y los ganadores (/sorteo/)
+  const gw = menu.giveaway;
+  const gwEl = $('#giveaway-banner');
+  if (gw && gwEl) {
+    const done = gw.winners >= gw.prizes;
+    gwEl.innerHTML = `<span class="gb-ico" aria-hidden="true">🎡</span>
+      <span class="gb-txt"><b>${esc(gw.title)}</b><small>${done ? 'Ya tenemos ganadores: ¡ve quién ganó!' : gw.winners ? `En vivo: ${gw.winners} de ${gw.prizes} premios sorteados` : `${gw.prizes} premios · ve la ruleta y los ganadores`}</small></span>
+      <span class="gb-go" aria-hidden="true">›</span>`;
+    gwEl.classList.remove('hidden');
+  }
+
   if (!open) {
     $('#closed').textContent = (S.store_switch === '1' && S.next_open ? `Ahorita estamos cerrados; abrimos ${S.next_open}.` : S.closed_message || 'Por ahora estamos cerrados.')
       + (canOrder() ? ' Puedes hacer tu pedido y programarlo para cuando abramos ⏰' : '');
